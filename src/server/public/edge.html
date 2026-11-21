@@ -56,7 +56,10 @@
         What price did <strong>after</strong> each live alert. Returns are <strong>directional</strong>
         (positive = moved the way the alert pointed). MFE/MAE = best/worst excursion before the close.
         "T1 first" vs "Stop first" counts only alerts with valid reference levels; if both traded in the same
-        candle the stop is counted first. Rows with fewer than <span id="minSample">20</span> alerts are faded —
+        candle the stop is counted first. Win % = closes above entry out of closes that moved; a close exactly
+        at entry is <strong>flat</strong> and counts as neither. Only alerts raised while the market was open are
+        scored — pre-open, after-close, weekend and holiday alerts have no tradable entry and are left out
+        (<span id="excluded">0</span> here). Rows with fewer than <span id="minSample">20</span> alerts are faded —
         too few to trust. Research only; not trading advice.
       </p>
       <div class="kpis" id="kpis"></div>
@@ -90,26 +93,29 @@
     ];
 
     function groupTable(rows, minSample) {
-      const head = '<tr><th>Group</th><th>n</th><th>Win %</th><th>Avg close</th><th>Median</th><th>Avg 15m</th><th>Avg 60m</th><th>MFE</th><th>MAE</th><th>T1 first</th><th>Stop first</th></tr>';
+      const head = '<tr><th>Group</th><th>n</th><th>Win %</th><th>Flat</th><th>Avg close</th><th>Median</th><th>Avg 15m</th><th>Avg 60m</th><th>MFE</th><th>MAE</th><th>T1 first</th><th>Stop first</th></tr>';
       const body = rows.map(r => `<tr class="${r.n < minSample ? 'thin' : ''}">
-        <td>${esc(r.key)}</td><td>${r.n}</td><td>${plain(r.winRatePct)}</td>
+        <td>${esc(r.key)}</td><td>${r.n}</td><td>${plain(r.winRatePct)}</td><td>${r.nFlat ?? '—'}</td>
         <td class="${cls(r.avgRetClose)}">${fmt(r.avgRetClose)}</td>
         <td class="${cls(r.medianRetClose)}">${fmt(r.medianRetClose)}</td>
         <td class="${cls(r.avgRet15)}">${fmt(r.avgRet15)}</td>
         <td class="${cls(r.avgRet60)}">${fmt(r.avgRet60)}</td>
         <td>${fmt(r.avgMfe)}</td><td>${r.avgMae === null ? '—' : '−' + Number(r.avgMae).toFixed(2) + '%'}</td>
         <td>${plain(r.t1FirstPct)}</td><td>${plain(r.stopFirstPct)}</td></tr>`).join('');
-      return `<table class="edge">${head}${body || '<tr><td colspan="11" class="muted">No data yet</td></tr>'}</table>`;
+      return `<table class="edge">${head}${body || '<tr><td colspan="12" class="muted">No data yet</td></tr>'}</table>`;
     }
 
     function render(rep) {
       const o = rep.overall;
       $('minSample').textContent = rep.minSample;
-      $('edgeStatus').textContent = `${rep.counts.done} done · ${rep.counts.tracking} tracking · ${rep.counts.incomplete} incomplete`;
+      $('excluded').textContent = rep.excludedOutOfSession ?? 0;
+      $('edgeStatus').textContent = `${rep.counts.done} done · ${rep.counts.tracking} tracking · ${rep.counts.incomplete} incomplete` +
+        (rep.excludedOutOfSession ? ` · ${rep.excludedOutOfSession} out-of-hours left out` : '');
       const kpi = (k, v, c = '') => `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
       $('kpis').innerHTML = [
         kpi('Alerts', o.n),
         kpi('Win rate (close)', plain(o.winRatePct)),
+        kpi('Flat at close', o.nFlat ?? '—'),
         kpi('Avg ret → close', fmt(o.avgRetClose), cls(o.avgRetClose)),
         kpi('Avg ret 15m', fmt(o.avgRet15), cls(o.avgRet15)),
         kpi('Avg MFE', fmt(o.avgMfe)),

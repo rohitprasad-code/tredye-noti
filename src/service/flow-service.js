@@ -30,6 +30,8 @@ class TredyeFlowService {
     this.dashboardUrl = `http://localhost:${this.port}`;
     this.demoMode = Boolean(options.demo);
     this.dryRun = Boolean(options.dryRun);
+    // clock for market-hours decisions (injectable for tests)
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now();
 
     this.store = new FlowStore(options.dbPath);
     const baseCfg = loadDefaultConfig();
@@ -136,6 +138,7 @@ class TredyeFlowService {
       nextPollAt: this.state.nextPollAt,
       pollCount: this.state.pollCount,
       market,
+      alertsPaused: this.state.alertsPaused || null,
       orderflowMeta: this.state.orderflowMeta,
       topBull: this.state.topBull,
       topBear: this.state.topBear,
@@ -494,8 +497,17 @@ class TredyeFlowService {
       this.state.nextPollAt = Date.now() + intervalMs;
       this.state.pollCount += 1;
 
+      // Live alerts only while NSE is open. Polling may continue outside hours (pollAlways) to keep
+      // the dashboard fresh, but pre-open, after-close, weekend and holiday data is stale: an alert
+      // from it cannot be acted on, and it would also build confirmPolls streaks that fire the
+      // moment the market opens. Demo / replay data is exempt so the demo works at any hour.
+      const isLiveData = this.state.sourceMode === 'LIVE' || this.state.sourceMode === 'UPSTOX_LIVE';
+      const marketOpen = Boolean(getMarketStatus(new Date(this.now())).open);
+      const alertsAllowed = !isLiveData || marketOpen;
+      this.state.alertsPaused = alertsAllowed ? null : 'MARKET_CLOSED';
+
       let warmupAlerts = [];
-      if (this.state.sourceMode !== 'LIVE' && this.state.pollCount === 1 && this.store.listAlerts(5).length === 0) {
+      if (alertsAllowed && this.state.sourceMode !== 'LIVE' && this.state.pollCount === 1 && this.store.listAlerts(5).length === 0) {
         warmupAlerts = this.signals.evaluatePoll(
           {
             candidates: topCandidates,
@@ -508,21 +520,22 @@ class TredyeFlowService {
         );
       }
 
-      const newAlerts = this.signals.evaluatePoll(
-        {
-          candidates: topCandidates,
-          bySymbol: this.state.flowBySymbol,
-          stocksBySymbol: this.state.stocksBySymbol,
-          obBySymbol: this.state.obBySymbol,
-        },
-        this.config,
-        Date.now()
-      );
+      const newAlerts = alertsAllowed
+        ? this.signals.evaluatePoll(
+            {
+              candidates: topCandidates,
+              bySymbol: this.state.flowBySymbol,
+              stocksBySymbol: this.state.stocksBySymbol,
+              obBySymbol: this.state.obBySymbol,
+            },
+            this.config,
+            Date.now()
+          )
+        : [];
 
       const allTriggered = [...warmupAlerts, ...newAlerts];
       const savedAlerts = [];
 
-      const isLiveData = this.state.sourceMode === 'LIVE' || this.state.sourceMode === 'UPSTOX_LIVE';
       for (const alert of allTriggered) {
         alert.sector = alert.sector || this.state.stocksBySymbol.get(alert.symbol)?.sector || null;
         alert.sourceMode = this.state.sourceMode;
@@ -530,8 +543,10 @@ class TredyeFlowService {
         const stored = { ...alert, id, reviewed: false };
         savedAlerts.push(stored);
 
-        // Outcome tracking only for live data — demo replays would pollute the edge stats
-        if (isLiveData) {
+        // Outcome tracking only for live data — demo replays would pollute the edge stats —
+        // and only while the market is open: an alert raised pre-open, after the close or on
+        // a holiday has no tradable entry price.
+        if (isLiveData && marketOpen) {
           const seed = createOutcomeSeed(id, alert, this.state.sourceMode);
           if (seed) this.store.insertOutcome(seed);
         }
@@ -676,7 +691,7 @@ class TredyeFlowService {
     return {
       days: d,
       generatedAt: Date.now(),
-      ...buildEdgeReport(rows),
+      ...buildEdgeReport(rows, { inSession: ms => Boolean(getMarketStatus(new Date(ms)).open) }),
       recent: rows.slice(0, 60),
     };
   }

@@ -217,10 +217,17 @@ function summarize(rows) {
   const closed = rows.filter(r => isNum(r.ret_close));
   const withLevels = rows.filter(r => isNum(r.stop_price) && isNum(r.t1_price) && r.status !== 'TRACKING');
   const pct = (num, den) => (den > 0 ? Math.round((num / den) * 1000) / 10 : null);
+  // A close exactly at entry is neither a win nor a loss: counting it as a loss made alerts
+  // that had no time to move look like failed signals.
+  const wins = closed.filter(r => r.ret_close > 0).length;
+  const losses = closed.filter(r => r.ret_close < 0).length;
+  const flat = closed.length - wins - losses;
   return {
     n: rows.length,
     nClosed: closed.length,
-    winRatePct: pct(closed.filter(r => r.ret_close > 0).length, closed.length),
+    winRatePct: pct(wins, wins + losses),
+    nFlat: flat,
+    flatPct: pct(flat, closed.length),
     avgRet15: avg(rows.map(r => r.ret_15m)),
     avgRet60: avg(rows.map(r => r.ret_60m)),
     avgRetClose: avg(closed.map(r => r.ret_close)),
@@ -264,11 +271,17 @@ function groupBy(rows, keyFn) {
 
 /**
  * @param {Array} rows joined alert + outcome rows (snake_case DB columns)
+ * @param {object} [opts]
+ * @param {(ms:number)=>boolean} [opts.inSession] true when the market was open at that time.
+ *   Alerts raised while the market was closed (pre-open, after 15:30, weekends, holidays)
+ *   cannot be traded at their entry price, so they are left out and counted instead.
  */
-function buildEdgeReport(rows = [], { minSample = 20 } = {}) {
-  const usable = rows.filter(r => r && r.status);
+function buildEdgeReport(rows = [], { minSample = 20, inSession = null } = {}) {
+  const valid = rows.filter(r => r && r.status);
+  const usable = typeof inSession === 'function' ? valid.filter(r => inSession(Number(r.created_at))) : valid;
   return {
     minSample,
+    excludedOutOfSession: valid.length - usable.length,
     overall: summarize(usable),
     byAgree: groupBy(usable, r => (isNum(r.agree) ? `${r.agree}/${r.total_checks ?? '?'}` : 'n/a')),
     byObStatus: groupBy(usable, r => r.ob_status || 'none'),

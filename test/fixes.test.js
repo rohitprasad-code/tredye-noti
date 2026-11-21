@@ -339,6 +339,81 @@ test('fix5: DB round trip, migration of older alerts table, and edge report grou
   }
 });
 
+test('edge report: flat closes are neither win nor loss; out-of-session alerts are left out', () => {
+  const { getMarketStatus } = require('../src/market/hours');
+  const at = s => Date.parse(s);
+  const row = (created, ret) => ({ status: 'DONE', created_at: at(created), ret_close: ret, agree: 5, total_checks: 5 });
+  const rows = [
+    row('2026-11-20T10:00:00+05:30', 0.8),   // win
+    row('2026-11-20T11:00:00+05:30', -0.4),  // loss
+    row('2026-11-20T15:00:00+05:30', 0),     // flat: no move by the close
+    row('2026-11-20T16:30:00+05:30', 0),     // after the close
+    row('2026-11-20T08:45:00+05:30', 1.2),   // pre-open
+    row('2026-11-21T11:00:00+05:30', 0),     // Saturday
+    row('2026-11-24T11:00:00+05:30', 0.5),   // NSE holiday (Gurunanak Jayanti)
+  ];
+  const rep = buildEdgeReport(rows, { inSession: ms => Boolean(getMarketStatus(new Date(ms)).open) });
+  assert.equal(rep.excludedOutOfSession, 4);
+  assert.equal(rep.overall.n, 3);
+  assert.equal(rep.overall.nFlat, 1);
+  assert.equal(rep.overall.flatPct, 33.3);
+  assert.equal(rep.overall.winRatePct, 50);               // 1 win / (1 win + 1 loss), flat not counted
+  // pre-open alerts no longer land in the opening bucket
+  assert.ok(!rep.byTimeOfDay.some(g => g.key.startsWith('1 · Open')));
+
+  // without a session filter everything is kept (backwards compatible)
+  assert.equal(buildEdgeReport(rows).overall.n, 7);
+});
+
+test('live alerts are not evaluated while the market is closed; demo is exempt', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tredye-mktgate-'));
+  const sample = createSampleDataset();
+  const make = nowIso => {
+    const svc = new TredyeFlowService({
+      dryRun: true,
+      dbPath: path.join(tmp, `${nowIso.slice(0, 13)}.db`),
+      envPath: path.join(tmp, 'none.env'),
+      now: () => Date.parse(nowIso),
+    });
+    // live source without the network: sample payload served as if from Tredye
+    svc.client.hasCredentials = () => true;
+    svc.client.fetchOrderFlow = async () => sample.orderflow;
+    svc.client.fetchOrderFlowShard = async sh => sample.shards[sh];
+    svc.upstox.isConnected = () => false;
+    let evaluated = 0;
+    const orig = svc.signals.evaluatePoll.bind(svc.signals);
+    svc.signals.evaluatePoll = (...a) => { evaluated += 1; return orig(...a); };
+    return { svc, evaluated: () => evaluated };
+  };
+
+  const closed = make('2026-11-21T11:00:00+05:30');            // Saturday
+  try {
+    const r = await closed.svc.runPollCycle();
+    assert.equal(closed.svc.state.sourceMode, 'LIVE');
+    assert.equal(r.alertsTriggered, 0);
+    assert.equal(closed.evaluated(), 0);                        // no streaks built on stale data
+    assert.equal(closed.svc.getPublicState().alertsPaused, 'MARKET_CLOSED');
+  } finally { closed.svc.store.close(); }
+
+  const open = make('2026-11-20T11:00:00+05:30');              // Friday, in session
+  try {
+    await open.svc.runPollCycle();
+    assert.ok(open.evaluated() >= 1);
+    assert.equal(open.svc.getPublicState().alertsPaused, null);
+  } finally { open.svc.store.close(); }
+
+  const demo = new TredyeFlowService({
+    demo: true, dryRun: true, dbPath: path.join(tmp, 'demo.db'), envPath: path.join(tmp, 'none.env'),
+    now: () => Date.parse('2026-11-21T11:00:00+05:30'),
+  });
+  demo.upstox.isConnected = () => false;                       // a saved Upstox token would make it live
+  try {
+    await demo.runPollCycle();
+    assert.equal(demo.state.sourceMode, 'DEMO_REPLAY');
+    assert.equal(demo.getPublicState().alertsPaused, null);   // demo replay works at any hour
+  } finally { demo.store.close(); }
+});
+
 test('fix5: service creates outcomes only for live data and exposes /api/edge-report shape', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tredye-fix5svc-'));
   const svc = new TredyeFlowService({ demo: true, dryRun: true, dbPath: path.join(tmp, 's.db') });
