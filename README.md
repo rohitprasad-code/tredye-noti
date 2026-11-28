@@ -61,7 +61,8 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/engine.test.js` + `test/fixes.test.js`, 42 tests) |
+| `npm test` | Run the test suite (`test/engine.test.js` + `test/fixes.test.js` + `test/ob-backtest.test.js` + `test/orderblock-rules.test.js`, 49 tests) |
+| `npm run backtest:ob` | Backtest order-block retests on Upstox 3-minute history (`--days 90`, `--offline`); see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run next:dev` | Run the standalone Next.js App Router UI shell (`src/app/`) on port `3000` |
 | `npm run build` | Build the Next.js App Router frontend (`next build`) |
 
@@ -111,7 +112,7 @@ If you want to run the terminal continuously on macOS:
 
 ## Ranking Modes, Flow Scoring & Order Blocks
 
-For full formulas and examples, see [docs/ORDER_FLOW_RANKING.md](docs/ORDER_FLOW_RANKING.md).
+For full formulas and examples, see [docs/ORDER_FLOW_RANKING.md](docs/ORDER_FLOW_RANKING.md). For how order-block retests actually performed on 3 months of history (and which block traits matter), see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md).
 
 1. **5-Signal Confluence Check (`src/engine/flow.js`):**
    - `LTP > VWAP`
@@ -122,7 +123,7 @@ For full formulas and examples, see [docs/ORDER_FLOW_RANKING.md](docs/ORDER_FLOW
 2. **Strength Score (`0–100`):**
    Weights confluence agreement (`40%`), buy/sell dominance (`20%`), P90-normalized rupee CVD (`15%`), order-book imbalance (`10%`), and VWAP extension (`15%`).
 3. **Setup Score (`0–100`):**
-   Combines **60% Flow Strength**, **20% Price Momentum** (`|chgPct|` up to 5%), and **20% Aligned Order Block Proximity** (`IN_ZONE` = 20, `RETESTED_HELD <= 0.5%` = 17, `UNTESTED <= 0.5%` = 15, `<= 1.5%` = 10, active = 5).
+   Combines **60% Flow Strength**, **20% Price Momentum** (`|chgPct|` up to 5%), and **20% Aligned Order Block Proximity** (`IN_ZONE` = 20, `RETESTED_HELD <= 0.5%` = 17, `UNTESTED <= 0.5%` = 15, `<= 1.5%` = 10, active = 5), scaled by the block's **quality** (below).
 4. **Terminal Sort Modes (`/app/orderblock`):**
    - **`Max Gains (Bulls & Bears)`** *(default)* — Pure `|chgPct|` descending (ties broken by `strengthScore` and directional flow).
    - **`Setup Score (Flow + OB)`** — Ranks by `setupScore` (`0–100`).
@@ -130,6 +131,14 @@ For full formulas and examples, see [docs/ORDER_FLOW_RANKING.md](docs/ORDER_FLOW
 5. **Order Block Detection (`src/engine/orderblocks.js`):**
    - **Bullish OB (Buy Zone):** Last down candle (`close < open`) before a 1–3 candle impulse (`>= 1.8×` average candle range) breaking the prior 7-candle high.
    - **Bearish OB (Sell Zone):** Last up candle (`close > open`) before a 1–3 candle impulse (`>= 1.8×` average candle range) breaking the prior 7-candle low.
+   - **Closed candles only:** the still-forming candle is ignored, so a block cannot appear and vanish within the minute. Tredye tuples and Upstox candle objects are both accepted.
+6. **Actionable Block Selection** (rules from the [3-month retest backtest](docs/ORDER_BLOCK_BACKTEST.md), `OB_RULES`):
+   - **Hard filters:** only blocks within **1.5%** of price and narrower than **2.5 × ATR** are attached to a stock.
+   - **Ranking:** status (`IN_ZONE` → `UNTESTED` → `RETESTED_HELD`), then **quality**, then distance. Impulse size (`str`) no longer earns priority.
+   - **Quality (0–100):** −10 thin (< 0.5 ATR) or wide (≥ 1.5 ATR) zone · −10 aging (30+ bars) / −25 stale (60+ bars) · −20 `str ≥ 5` / −35 `str ≥ 8` · −15 against session VWAP · −15 after 14:30. Shown as `quality` / `qualityNotes` on each block.
+   - **Reference stop:** 0.5 × ATR beyond the zone's far edge.
+   - **Alerts:** `IN_ZONE` / `APPROACHING_OB` alerts after 14:30 or against VWAP fire one priority lower with a caution note.
+   - **Flow snapshots:** every live in-session poll stores each stock's flow state (`flow_snapshots`, 60-day retention, ~9 KB per poll) so flow + order-block setups can be backtested next.
 
 ---
 

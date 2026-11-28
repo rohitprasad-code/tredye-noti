@@ -267,6 +267,8 @@ function computeSetupScore(c, isBull) {
     } else if (dist !== null && dist <= 0.5) obPts = 15;
     else if (dist !== null && dist <= 1.5) obPts = 10;
     else obPts = 5;
+    // block quality (freshness, impulse size, zone width, VWAP side, time of day) scales the points
+    if (Number.isFinite(alignedOB.quality)) obPts *= alignedOB.quality / 100;
   }
 
   return Math.round((flowPts + momPts + obPts) * 10) / 10;

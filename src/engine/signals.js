@@ -105,6 +105,10 @@ class SignalEngine {
       const plan = obInfo?.referencePlan;
       const actionVerb = flow.side === 'BULL' ? 'BUY' : 'SELL';
       const obTypeLabel = flow.side === 'BULL' ? 'Bullish OB' : 'Bearish OB';
+      // retests after 14:30 or against session VWAP followed through less in the backtest
+      // (docs/ORDER_BLOCK_BACKTEST.md): still alerted, at a lower priority and flagged
+      const caution = (primaryOB?.qualityNotes || []).filter(n => n === 'after 14:30' || n === 'against VWAP');
+      const cautionText = caution.length ? ` Caution: ${caution.join(', ')} — weaker setups in the backtest.` : '';
 
       // 1. IN_ZONE alert (highest priority: price is currently inside aligned OB with strong flow)
       if (
@@ -117,12 +121,12 @@ class SignalEngine {
         const message =
           `${sym} (${fmtPrice(stock.ltp)}, ${stock.chg_pct >= 0 ? '+' : ''}${Number(stock.chg_pct || 0).toFixed(2)}%) is trading INSIDE the ${obTypeLabel} ${plan.zoneText} ` +
           `(${primaryOB.str}× impulse, ${primaryOB.timeIST}). Flow: ${flow.agree}/${flow.n} ${flow.side} · Buy ${fmtBuy(stock.buy_pct)}% · CVD ${flow.rupeeFlowCr >= 0 ? '+' : ''}${flow.rupeeFlowCr.toFixed(2)} Cr. ` +
-          `Ref invalidation: ${fmtPrice(plan.invalidation)}${plan.target1 ? ` · Ref T1: ${fmtPrice(plan.target1)}` : ''}. Review setup manually.`;
+          `Ref invalidation: ${fmtPrice(plan.invalidation)}${plan.target1 ? ` · Ref T1: ${fmtPrice(plan.target1)}` : ''}. Review setup manually.${cautionText}`;
 
         alerts.push({
           symbol: sym,
           type: 'IN_ZONE',
-          priority: 'HIGH',
+          priority: caution.length ? 'MEDIUM' : 'HIGH',
           side: flow.side,
           action: actionVerb,
           title,
@@ -162,12 +166,12 @@ class SignalEngine {
         const message =
           `${sym} (${fmtPrice(stock.ltp)}) is ${primaryOB.distPct.toFixed(2)}% ${dirWord} ${primaryOB.status === 'UNTESTED' ? 'untested' : 'active'} ${obTypeLabel} ${plan.zoneText} (${primaryOB.str}×). ` +
           `Strong ${flow.side} flow (${flow.agree}/${flow.n}, score ${flow.strengthScore}/100, Buy ${fmtBuy(stock.buy_pct)}%). ` +
-          `Ref invalidation: ${fmtPrice(plan.invalidation)}${plan.target1 ? ` · Ref T1: ${fmtPrice(plan.target1)}` : ''}. Review for potential ${actionVerb.toLowerCase()} entry.`;
+          `Ref invalidation: ${fmtPrice(plan.invalidation)}${plan.target1 ? ` · Ref T1: ${fmtPrice(plan.target1)}` : ''}. Review for potential ${actionVerb.toLowerCase()} entry.${cautionText}`;
 
         alerts.push({
           symbol: sym,
           type: 'APPROACHING_OB',
-          priority: 'MEDIUM',
+          priority: caution.length ? 'NORMAL' : 'MEDIUM',
           side: flow.side,
           action: actionVerb,
           title,

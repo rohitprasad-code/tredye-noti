@@ -392,6 +392,7 @@ test('live alerts are not evaluated while the market is closed; demo is exempt',
     assert.equal(closed.svc.state.sourceMode, 'LIVE');
     assert.equal(r.alertsTriggered, 0);
     assert.equal(closed.evaluated(), 0);                        // no streaks built on stale data
+    assert.equal(closed.svc.store.listFlowSnapshots(0).length, 0); // nothing recorded while closed
     assert.equal(closed.svc.getPublicState().alertsPaused, 'MARKET_CLOSED');
   } finally { closed.svc.store.close(); }
 
@@ -399,6 +400,10 @@ test('live alerts are not evaluated while the market is closed; demo is exempt',
   try {
     await open.svc.runPollCycle();
     assert.ok(open.evaluated() >= 1);
+    const snaps = open.svc.store.listFlowSnapshots(0);
+    assert.equal(snaps.length, 1);                              // one flow snapshot per live in-session poll
+    assert.equal(snaps[0].sessionDate, '2026-11-20');
+    assert.ok(snaps[0].stocks.length > 0 && snaps[0].stocks[0].symbol);
     assert.equal(open.svc.getPublicState().alertsPaused, null);
   } finally { open.svc.store.close(); }
 
