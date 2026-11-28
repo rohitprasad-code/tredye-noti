@@ -506,6 +506,15 @@ class TredyeFlowService {
       const alertsAllowed = !isLiveData || marketOpen;
       this.state.alertsPaused = alertsAllowed ? null : 'MARKET_CLOSED';
 
+      // keep every live in-session poll's flow state for future flow + order-block backtests
+      if (isLiveData && marketOpen) {
+        try {
+          this.recordFlowSnapshot(stocks);
+        } catch (err) {
+          this.state.lastSnapshotError = err.message;
+        }
+      }
+
       let warmupAlerts = [];
       if (alertsAllowed && this.state.sourceMode !== 'LIVE' && this.state.pollCount === 1 && this.store.listAlerts(5).length === 0) {
         warmupAlerts = this.signals.evaluatePoll(
@@ -572,6 +581,23 @@ class TredyeFlowService {
     } finally {
       this.isPolling = false;
     }
+  }
+
+  recordFlowSnapshot(stocks = []) {
+    const ts = this.now();
+    const round = (v, d = 2) => (Number.isFinite(Number(v)) ? Number(Number(v).toFixed(d)) : null);
+    const rows = [];
+    for (const s of stocks) {
+      const f = this.state.flowBySymbol?.[s.symbol];
+      if (!f) continue;
+      rows.push([
+        s.symbol, round(s.ltp), round(s.chg_pct), round(s.vwap), round(s.buy_pct, 1),
+        f.side || null, f.agree ?? null, f.n ?? null, f.strengthScore ?? null, round(f.rupeeFlowCr), round(f.imb, 1),
+      ]);
+    }
+    if (!rows.length) return;
+    const sessionDate = new Date(ts + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    this.store.insertFlowSnapshot(ts, sessionDate, rows);
   }
 
   updateConfig(partial) {

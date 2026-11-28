@@ -14,3 +14,4 @@ scripts/*.plist
 .recon/
 .DS_Store
 
+data/backtest-cache/

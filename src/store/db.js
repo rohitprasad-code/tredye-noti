@@ -145,6 +145,17 @@ class FlowStore {
 
       CREATE INDEX IF NOT EXISTS idx_outcomes_status ON alert_outcomes(status, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_outcomes_created ON alert_outcomes(created_at DESC);
+
+      -- One row per live in-session poll: every stock's flow state at that moment, so flow +
+      -- order-block setups can be backtested later. data = JSON array of
+      -- FlowStore.FLOW_SNAPSHOT_FIELDS tuples (compact: ~9 KB per poll for 218 stocks).
+      CREATE TABLE IF NOT EXISTS flow_snapshots (
+        ts INTEGER PRIMARY KEY,
+        session_date TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_flow_snapshots_date ON flow_snapshots(session_date);
     `);
 
     // Additive migrations for older databases
@@ -199,12 +210,40 @@ class FlowStore {
 
   // ---------- Alert outcomes (forward returns / MFE / MAE / first hit) ----------
 
+  static FLOW_SNAPSHOT_FIELDS = [
+    'symbol', 'ltp', 'chgPct', 'vwap', 'buyPct', 'side', 'agree', 'checks', 'strength', 'rupeeFlowCr', 'imb',
+  ];
+
   static OUTCOME_COLUMNS = [
     'alert_id', 'symbol', 'type', 'side', 'dir', 'entry_price', 'stop_price', 't1_price', 't2_price',
     'created_at', 'session_date', 'source_mode', 'status', 'ret_5m', 'ret_15m', 'ret_30m', 'ret_60m',
     'ret_close', 'mfe_pct', 'mae_pct', 'stop_hit_at', 't1_hit_at', 't2_hit_at', 'first_hit',
     'last_price', 'last_seen_at', 'updated_at',
   ];
+
+  /**
+   * @param {number} ts poll time (ms)
+   * @param {string} sessionDate IST yyyy-mm-dd
+   * @param {Array<Array>} rows tuples in FLOW_SNAPSHOT_FIELDS order
+   * @param {number} keepDays rows older than this are pruned (default 60 ≈ 200 MB at 1 poll/min)
+   */
+  insertFlowSnapshot(ts, sessionDate, rows, keepDays = 60) {
+    this.db
+      .prepare('INSERT OR REPLACE INTO flow_snapshots (ts, session_date, data) VALUES (?, ?, ?)')
+      .run(ts, sessionDate, JSON.stringify(rows));
+    this.db.prepare('DELETE FROM flow_snapshots WHERE ts < ?').run(ts - keepDays * 86400000);
+  }
+
+  listFlowSnapshots(fromMs, toMs = Date.now()) {
+    return this.db
+      .prepare('SELECT ts, session_date, data FROM flow_snapshots WHERE ts >= ? AND ts <= ? ORDER BY ts')
+      .all(fromMs, toMs)
+      .map(r => ({
+        ts: r.ts,
+        sessionDate: r.session_date,
+        stocks: JSON.parse(r.data).map(t => Object.fromEntries(FlowStore.FLOW_SNAPSHOT_FIELDS.map((f, i) => [f, t[i]]))),
+      }));
+  }
 
   insertOutcome(row) {
     const cols = FlowStore.OUTCOME_COLUMNS;
