@@ -10,15 +10,7 @@ const { UpstoxClient, normalizeBearerToken, decodeJwtClaims } = require('../upst
 const { scoreAndRankUniverse, trailingRangePct } = require('../engine/flow');
 const { locateActionableOB } = require('../engine/orderblocks');
 const { compactIntradayPath } = require('../engine/intraday-path');
-const { LivePathTracker, istDay } = require('../engine/live-path');
-const { NSE_HOLIDAYS, getISTParts } = require('../market/hours');
-
-// a weekday that is not an NSE holiday, at or after 09:15 IST
-function isTradingDayStarted(ms) {
-  const p = getISTParts(new Date(ms));
-  if (p.weekday === 'Sat' || p.weekday === 'Sun' || NSE_HOLIDAYS.has(p.dateStr)) return false;
-  return p.hour * 60 + p.minute >= 9 * 60 + 15;
-}
+const { LivePathTracker, sessionDay, sessionLive } = require('../engine/live-path');
 const {
   buildOrderBlockRealData,
   getDirectionalFlowMetrics,
@@ -87,7 +79,7 @@ class TredyeFlowService {
   }
 
   livePathsFile(nowMs = Date.now()) {
-    return path.join(this.livePathsDir, `${istDay(nowMs)}.json`);
+    return path.join(this.livePathsDir, `${sessionDay(nowMs)}.json`);
   }
 
   loadLivePaths() {
@@ -115,21 +107,25 @@ class TredyeFlowService {
   }
 
   /**
-   * Backfill today's 3-minute candles for every stock not yet seeded: one Upstox request each,
-   * one at a time about 4 a second, in the background. A stock counts as seeded only when its
-   * request succeeded; a rate limit (429) stops the run and the next try waits 2 minutes.
+   * Backfill / refresh the current session's 1-minute candles (see sessionDay: today while it trades,
+   * else the last trading session) for every stock that needs it: never fetched this session, not
+   * refreshed for 15 minutes while it trades (live ticks arrive with gaps), or not refreshed since the
+   * close. One Upstox request each, one at a time about 4 a second, in the background. A rate limit
+   * (429) stops the run and the next try waits 2 minutes.
    */
   async seedLivePaths(symbols) {
     if (this.seedingLivePaths || !this.upstox?.isConnected() || Date.now() < this.seedRetryAt) return;
-    const todo = symbols.filter(s => !this.livePaths.isSeeded(s));
+    const now = Date.now();
+    const day = sessionDay(now);
+    const todo = symbols.filter(s => this.livePaths.needsRefresh(s, now));
     if (!todo.length) return;
     this.seedingLivePaths = true;
     try {
       for (const sym of todo) {
         try {
-          // a request that did not throw succeeded; no candles yet (just after 09:15) is a valid answer
-          const candles = await this.upstox.fetchIntradayCandles(sym, 'minutes', 1);
-          this.livePaths.seed(sym, candles || []);
+          // a request that did not throw succeeded; no candles (just after 09:15, or a missing day) is a valid answer
+          const candles = await this.upstox.fetchSessionCandles(sym, day, 'minutes', 1);
+          this.livePaths.seed(sym, candles || [], now);
         } catch (err) {
           if (err.status === 429 || err.status === 401) {
             this.seedRetryAt = Date.now() + 120000;
@@ -350,7 +346,7 @@ class TredyeFlowService {
 
       // real intraday path for this stock's funnel lane (every stock, not just the top picks)
       // (today's session only: a stale shard's candles from another day are never drawn as today)
-      const lanePath = compactIntradayPath(this.livePaths.candles(c.symbol, Date.now(), 3), c.prev || prev, 3, { day: istDay(Date.now()) });
+      const lanePath = compactIntradayPath(this.livePaths.candles(c.symbol, Date.now(), 3), c.prev || prev, 3, { day: sessionDay(Date.now()) });
       if (lanePath) item.q = lanePath;
       // real flow fields for the hover readout (the page used to model OI and Δ)
       const num = v => (Number.isFinite(Number(v)) ? Number(v) : null);
@@ -424,6 +420,9 @@ class TredyeFlowService {
         // only as fresh as this; the page flags them when it is not today
         flowAsof: this.state.orderflowMeta?.asof ? this.state.orderflowMeta.asof * 1000 : null,
         realLanes: stocksOut.filter(s => s.q).length,
+        // the session the lanes and charts show: today while it trades, else the last trading session
+        session: sessionDay(Date.now()),
+        sessionLive: sessionLive(Date.now()),
       },
       sectors: activeSectors.length ? activeSectors : allSectors,
       stocks: stocksOut,
@@ -579,9 +578,9 @@ class TredyeFlowService {
       // Today's live candles replace the shard's wherever we have them: the shard can be a stale
       // session (its candles then belong to another day), and order blocks, ATR and outcome
       // tracking must run on today's tape.
-      // backfill once the session has started on a trading day — also after the close, so a restart
-      // in the evening can still show today's real lanes
-      if (this.upstox?.isConnected() && isTradingDayStarted(this.now())) {
+      // keep the current session's tape complete: today's while it trades (and refreshed after the
+      // close), else the last trading session's, fetched once if it was never saved
+      if (this.upstox?.isConnected()) {
         this.seedLivePaths(stocks.map(s => s.symbol)).catch(() => {});
       }
       this.saveLivePaths();

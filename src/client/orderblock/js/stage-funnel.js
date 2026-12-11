@@ -745,8 +745,12 @@ function drawLadder(M, G, wrap) {
 /* ================= lens: cones, wedge, fibres ================= */
 function coneEdge(x0, y0, x1, y1) { return [[x0, y0], [x0 + 50, y0], [x1 - 50, y1], [x1, y1]]; }
 function bez(p, t) { const u = 1 - t; return [u * u * u * p[0][0] + 3 * u * u * t * p[1][0] + 3 * u * t * t * p[2][0] + t * t * t * p[3][0], u * u * u * p[0][1] + 3 * u * u * t * p[1][1] + 3 * u * t * t * p[2][1] + t * t * t * p[3][1]]; }
+/* null when the stock has no tile: the layout has one event row, so a second ±10% "event" name (two
+   stocks crashing on one day) is selected but not tiled — callers skip it instead of the whole render
+   failing (that left the right half of the page empty) */
 function fibrePath(G, s) {
-  const t = G.tileBy[s.s]; const y0 = G.laneY(s.lane);
+  const t = G.tileBy[s.s]; if (!t) return null;
+  const y0 = G.laneY(s.lane);
   return [[690, y0], [750, y0], [t.x - 60, t.cy], [t.x + 4, t.cy]];
 }
 function drawLens(M, G, wrap, hi) {
@@ -777,7 +781,8 @@ function drawLens(M, G, wrap, hi) {
   // fibres
   const cross = { 1: [], '-1': [] };
   M.selected.forEach(s => {
-    const p = fibrePath(G, s); const pk = !!s.pick; const isHi = hi && hi === s.s;
+    const p = fibrePath(G, s); if (!p) return;
+    const pk = !!s.pick; const isHi = hi && hi === s.s;
     const rgb = s.event ? '255,176,32' : SC[s.side];
     ctx.strokeStyle = isHi ? 'rgba(255,255,255,.95)' : `rgba(${rgb},${pk ? .7 : .35})`; ctx.lineWidth = isHi ? 2 : pk ? 1.2 : .75;
     ctx.beginPath(); ctx.moveTo(...p[0]); ctx.bezierCurveTo(...p[1], ...p[2], ...p[3]); ctx.stroke();

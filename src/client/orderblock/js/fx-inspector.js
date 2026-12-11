@@ -60,9 +60,11 @@ function chainFor(s) {
   const segs = [];
   segs.push(threadPts(s, 0));
   const y = G.laneY(s.lane);
-  if (!s.sel) { segs.push([[590, y], [592 + ladderLen(M, s), y]]); return { segs, herd: true, y }; }
+  // a stock with no tile (not selected, or a second event name the layout has no row for) ends at its ladder row
+  const t = s.sel ? G.tileBy[s.s] : null;
+  if (!t) { segs.push([[590, y], [592 + ladderLen(M, s), y]]); return { segs, herd: true, y }; }
   segs.push([[590, y], [690, y]]);
-  const t = G.tileBy[s.s]; segs.push(bezPts(fibrePath(G, s), 30));
+  segs.push(bezPts(fibrePath(G, s), 30));
   const lb = t.ltpBox;  // the lineage crosses the tile at its centre: break around the boxed LTP chip so it stays legible
   if (lb && t.cy - t.y > lb.y0 - 4 && t.cy - t.y < lb.y1 + 4) { segs.push([[t.x + 4, t.cy], [t.x + lb.x0 - 4, t.cy]]); segs.push([[t.x + lb.x1 + 4, t.cy], [t.x + t.w, t.cy]]); }
   else segs.push([[t.x + 4, t.cy], [t.x + t.w, t.cy]]);
@@ -102,7 +104,7 @@ function buildFx() {
   // particle paths
   FX.paths = []; const cw = 524 / 125;
   M.selected.forEach(s => {
-    if (s.event) return; const side = s.side;
+    if (s.event || !G.tileBy[s.s]) return; const side = s.side;
     const cb = Math.floor((s.ubPlume || s.ub) * 125) + 1; FX.paths.push({ kind: 'thread', side, s, p: polyPath(threadPts(s, cb)), v: 40, n: 1 });
     const y = G.laneY(s.lane); FX.paths.push({ kind: 'bar', side, s, p: polyPath([[592, y], [690, y]]), v: 80, n: 1 });
     FX.paths.push({ kind: 'fibre', side, s, p: polyPath(bezPts(fibrePath(G, s), 40)), v: 120, n: 1 });
@@ -344,7 +346,7 @@ function drawBrush(ctx, now) {
       pts: threadPts(s, 0),
       y: G.laneY(s.lane),
       len: ladderLen(M, s),
-      fibre: s.sel ? bezPts(fibrePath(G, s), 30) : null,
+      fibre: s.sel && fibrePath(G, s) ? bezPts(fibrePath(G, s), 30) : null,
     })));
     ctx.save(); ctx.lineJoin = 'round';
     items.forEach(it => {

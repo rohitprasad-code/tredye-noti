@@ -670,6 +670,23 @@ class UpstoxClient {
     return this.normalizeRawCandles(json?.data?.candles);
   }
 
+  /**
+   * One session's candles (`day` = IST yyyy-mm-dd): the intraday endpoint for today, the historical
+   * endpoint for an earlier session. Returns null if the symbol is unknown or Upstox is not connected.
+   */
+  async fetchSessionCandles(symbol, day, unit = 'minutes', interval = 1) {
+    if (!this.isConnected()) return null;
+    await this.ensureInstruments();
+    const key = this.getInstrumentKey(symbol);
+    if (!key) return null;
+    const today = istDateStr(Date.now());
+    const url = day === today
+      ? `/v3/historical-candle/intraday/${encodeURIComponent(key)}/${unit}/${interval}`
+      : `/v3/historical-candle/${encodeURIComponent(key)}/${unit}/${interval}/${day}/${day}`;
+    const json = await this.apiRequest(url);
+    return this.normalizeRawCandles(json?.data?.candles);
+  }
+
   async fetchOneDayCandles(symbol, interval = 5, { ttlMs = 45000 } = {}) {
     if (!this.isConnected()) return null;
     const normSym = String(symbol || '').trim().toUpperCase();
