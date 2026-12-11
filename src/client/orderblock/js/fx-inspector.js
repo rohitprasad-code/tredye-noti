@@ -357,12 +357,15 @@ function drawBrush(ctx, now) {
     });
     ctx.restore();
   } else if (h.kind === 'anomaly') {
-    const k = ((now - h.t0) % 700) / 700; const xs = 66 + 126 / NT * 524;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `rgba(255,176,32,${(.25 - .12 * k).toFixed(3)})`;
-    ctx.fillRect(xs - 5, G.Q(-1.1), 10, G.T1 + 8 - G.Q(-1.1));
-    ctx.fillStyle = `rgba(255,176,32,${(.9 - .6 * k).toFixed(3)})`;
-    ctx.fillRect(xs - 1.5, G.Q(-1.1), 3, G.T1 + 8 - G.Q(-1.1)); ctx.fillRect(xs, G.T1 + 2.5, 590 - xs, 3); ctx.restore();
+    // the event stock's real lane pulses (it used to be a scripted bar at a fixed 11:21)
+    const k = ((now - h.t0) % 700) / 700;
+    const g = obEventGeo(M.bySym[h.sym || M.eventSym], G.Q);
+    if (g) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = `rgba(255,176,32,${(.25 - .12 * k).toFixed(3)})`; ctx.lineWidth = 6; strokePts(ctx, g.pts);
+      ctx.strokeStyle = `rgba(255,176,32,${(.9 - .6 * k).toFixed(3)})`; ctx.lineWidth = 1.8; strokePts(ctx, g.pts);
+      ctx.restore();
+    }
   }
 }
 
@@ -488,10 +491,14 @@ function startShow() {
       at(400 + 1600 * easeInv(easeOutExpo, d) + 60, () => c.classList.add('in'));
     });
   }
-  // POLICYBZR streak flash at 11:21
-  const xs = 66 + 126 / NT * 524; const tStreak = 400 + 1600 * easeInv(easeInOutCubic, (xs - 66) / 524);
-  at(tStreak, () => { FX.flashes.push({ rect: [xs - 2, G.Q(-1.1), 4, G.T1 + 8 - G.Q(-1.1)], rgb: '255,176,32', t0: performance.now(), dur: 180, a: .9 }); });
-  at(tStreak + 260, () => { FX.flashes.push({ rect: [xs - 2, G.Q(-1.1), 4, G.T1 + 8 - G.Q(-1.1)], rgb: '255,176,32', t0: performance.now(), dur: 180, a: .9 }); });
+  // event stocks: an amber double flash where the replay head reaches each one's biggest real 3-minute move
+  M.lanes.filter(s => s.event).forEach(s => {
+    const g = obEventGeo(s, G.Q); if (!g) return;
+    const rc = [g.x - 2, g.y0 - 2, 4, Math.max(6, g.y1 - g.y0 + 4)];
+    const tStreak = 400 + 1600 * easeInv(easeInOutCubic, clamp((g.x - 66) / 524, 0, 0.999));
+    at(tStreak, () => { FX.flashes.push({ rect: rc, rgb: '255,176,32', t0: performance.now(), dur: 180, a: .9 }); });
+    at(tStreak + 260, () => { FX.flashes.push({ rect: rc, rgb: '255,176,32', t0: performance.now(), dur: 180, a: .9 }); });
+  });
   // NOW flash + clock
   at(1900, () => { addIn('#nowLine, #nowGlow, #nNow, .clock + .fade0'); nodeFlare('nNow'); FX.flashes.push({ rect: [586, G.T0 - 8, 9, G.T1 - G.T0 + 8], rgb: '232,241,255', t0: performance.now(), dur: 420, a: .5 }); });
   tw(1900, 300, f => { if (ck) ck.textContent = obClock().slice(0, Math.round(8 * f)); });
@@ -531,7 +538,7 @@ function startShow() {
     });
     tw(t + 100, 500, f => { tk.el.querySelectorAll('.pc[data-v]').forEach(p => p.textContent = pctStr(+p.dataset.v * f)); }, x => 1 - Math.pow(1 - x, 3));
   });
-  at(TB + 520, () => { const a = st.querySelector('.anom'); if (a) { a.classList.add('in'); setTimeout(() => a.classList.add('flick'), 200); } });
+  at(TB + 520, () => { st.querySelectorAll('.anom').forEach((a, i) => { setTimeout(() => { a.classList.add('in'); setTimeout(() => a.classList.add('flick'), 200); }, i * 90); }); });
   // station count badges (optional, owned by the terrain module): hidden now, popped as the build reaches each node
   st.querySelectorAll('.cnt').forEach(e => { e._stn = cntStation(e); });
   Object.keys(CNT_T).forEach(k => at(CNT_T[k], () => popCnt(k)));
@@ -597,7 +604,7 @@ function applyBrush(h, e, opts) {
   } else if (h.kind === 'anomaly') {
     st.classList.add('brush');
     if (keepIns) hideInspector();
-    st.querySelectorAll('[data-k="' + (M.eventSym || '~') + '"]').forEach(x => x.classList.add('lit'));
+    st.querySelectorAll('[data-k="' + (h.sym || M.eventSym || '~') + '"]').forEach(x => x.classList.add('lit'));
   }
   wakeFx(true);
 }
@@ -624,6 +631,8 @@ function inspectorHTML(s) {
   const two = !!(L && !s.event && s.x);   // the wide chart popup (real candles only): VWAP price and the ratio get cells of their own so every cell fits its half
   const vwRel = (s.l >= s.vwapEnd ? '▲ above' : '▼ below') + ' VWAP' + (two ? '' : ' ' + inr(s.vwapEnd));
   let rows = `<div class="row px"><span class="lp">₹${inr(s.l)}</span><span style="color:rgb(${hi})">${pctStr(s.c)} · ${ptsStr(s.pts)}</span></div>`;
+  if (s.surge) rows += `<div class="row"><span class="k">move</span><span style="color:rgb(${SURGE_RGB})">▲ +10% SURGE · still a pick</span></div>`;
+  else if (s.event) rows += `<div class="row"><span class="k">move</span><span style="color:var(--amber)">⊘ −10% EVENT</span></div>`;
   rows += `<div class="g2"><div class="row"><span class="k">rank</span><span>p${(s.p * 100).toFixed(1)} · ${rank}</span></div>`;
   if (L) rows += `<div class="row"><span class="k">conv</span><span>${s.conv} <span class="pp">${s.pips.map(x => x ? '●' : '○').join('')}</span></span></div>`;
   // OI change, rupee flow and the flow signals come from the Tredye feed: when that feed is not from
@@ -994,7 +1003,7 @@ function obBrushHit(e, refHover) {
     const sym = tEl.dataset.k;
     return { kind: 'stock', sym, rev: ref && ref.sym === sym && ref.rev ? ref.rev : performance.now() };
   }
-  if (tEl && tEl.classList.contains('anom')) return { kind: 'anomaly', sym: M.eventSym, t0: (ref && ref.kind === 'anomaly' && ref.t0) || performance.now() };
+  if (tEl && tEl.classList.contains('anom')) { const sym = tEl.dataset.k || M.eventSym; return { kind: 'anomaly', sym, t0: (ref && ref.kind === 'anomaly' && ref.sym === sym && ref.t0) || performance.now() }; }
   const pz = e.target && e.target.closest ? e.target.closest('#crest .pulse') : null;
   if (pz) return obPulseHit(pz, e);
   const chip = e.target && e.target.closest ? e.target.closest('#chips .chip') : null;

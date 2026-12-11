@@ -264,3 +264,6 @@
 :root[data-theme=light] .ob-toast[data-kind="open"] .ob-toast-ico{background:rgba(59,91,219,.14);color:#364FC7}
 :root[data-theme=light] .ob-toast[data-kind="error"] .ob-toast-ico{background:rgba(226,61,79,.14);color:#C21D3C}
 :root[data-theme=light] .ob-toast-close:hover,:root[data-theme=light] .ob-toast-close:focus-visible{background:rgba(15,23,42,.08)}
+
+:root[data-theme=light] .tile.surge .bd{border-color:#0891B2;box-shadow:0 0 8px rgba(8,145,178,.35)}
+:root[data-theme=light] .ticket .surge{background:rgba(8,145,178,.12);color:#0E7490;border-color:rgba(8,145,178,.5)}

@@ -376,6 +376,7 @@ function buildTile(M, T, parent, mode, defer) {
     if (pick) { const pp = el('span', 'pips', sub); pp.innerHTML = s.pips.map(x => `<i class="${x ? 'on' : ''}"></i>`).join(''); }
   }
   if (s.secCap) { const sub2 = pl.querySelector('.sub') || el('div', 'sub', pl); el('span', 'seccap', sub2, 'SEC CAP').style.fontSize = sp.micro.toFixed(2) + 'px'; }
+  if (s.surge) d.classList.add('surge');   // +10% up-move: cyan outline (still an ordinary pick)
   T.tkEl = pl.querySelector('.tkr'); T.pcEl = pl.querySelector('.pc');
   T.tkFit = tickerFit(s.s, sp.tk0, sp.tkAvail, sp.floor); applyTicker(T.tkEl, T.tkFit);
   const rk = el('div', 'rk', d, String(s.rank).padStart(2, '0')); T.rkEl = rk;
@@ -918,7 +919,8 @@ function buildTicket(M, TK, parent, mode) {
   // conviction ring + confluence pips are one group (pips stacked beside the ring), identical in every mode
   const ring = `<div class="cgrp"><div class="cring" style="width:${ringS}px;height:${ringS}px">${ringSVG(ringS, big ? 3 : 2.5, s.conv, rgb)}<div class="rv" style="font-size:${Math.min(ringS * 0.5, Math.max((big ? 12 : compact ? 9.5 : 10.5) * Math.min(T, 1.25), 9 * inv)).toFixed(2)}px">${s.conv}</div></div><div class="pips v">${s.pips.map(x => `<i class="${x ? 'on' : ''}"></i>`).join('')}</div></div>`;
   const pips = '';
-  const legend = `<span class="buc" style="font-size:${Math.max(8.5 * T, 9 * inv).toFixed(2)}px">${s.bu}</span><span class="oi" style="font-size:${Math.max(9.5 * T, 9.5 * inv).toFixed(2)}px">OI ${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}%<span class="dl"> · Δ ${lakh(s.delta)}</span></span>`;
+  const surgeTag = s.surge ? `<span class="surge" style="font-size:${Math.max(8.5 * T, 9 * inv).toFixed(2)}px">▲ +10% SURGE</span>` : '';
+  const legend = surgeTag + `<span class="buc" style="font-size:${Math.max(8.5 * T, 9 * inv).toFixed(2)}px">${s.bu}</span><span class="oi" style="font-size:${Math.max(9.5 * T, 9.5 * inv).toFixed(2)}px">OI ${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}%<span class="dl"> · Δ ${lakh(s.delta)}</span></span>`;
   let html = '';
   if (big) {
     html += `<div class="rowa">${mg}<div class="idc"><div class="tkr" style="font-size:26px">${s.s}</div><div class="nm" style="font-size:${Math.max(10 * T, 9.5 * inv).toFixed(2)}px"><span class="nmn">${s.n}</span><span class="nms"> · ${s.sec}</span></div></div></div>`;

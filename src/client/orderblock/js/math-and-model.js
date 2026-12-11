@@ -481,8 +481,12 @@ function buildModel(D) {
   const bears = lanes.filter(s => s.side < 0).reverse(); // strongest (lowest p) first
   bulls.forEach((s, i) => s.rank = i + 1);
   let br = 0; bears.forEach(s => { s.event = Math.abs(s.c) > 10; if (s.event) s.rank = 0; else s.rank = ++br; });
-  bulls.forEach(s => s.event = false);
+  // +10% up-moves are flagged "surge" (drawn in cyan) but stay ordinary bulls and picks;
+  // −10% down-moves stay "event" names (amber, EVENT RISK · NO TRADE)
+  bulls.forEach(s => { s.event = false; s.surge = s.c >= 10; });
+  bears.forEach(s => { s.surge = false; });
   M.eventSym = (bears.find(s => s.event) || {}).s || '';
+  M.eventSyms = bears.filter(s => s.event).map(s => s.s);
   M.nBull = bulls.length; M.nBear = bears.filter(s => !s.event).length; // 59 / 149 (+1 event)
   M.bulls = bulls; M.bears = bears;
   M.nBullAll = bulls.length; M.nBearAll = bears.length; // 59 / 150
@@ -772,7 +776,7 @@ function buildModel(D) {
     const rest = sel.filter(s => !picks.includes(s));
     const c2 = rest.slice(0, 4), c3 = rest.slice(4, 9), c4 = rest.slice(9);
     const c1 = picks.slice();
-    if (!isBull) { const ev = list.filter(s => s.sel && s.event).slice(0, 1); c1.push(...ev); }
+    if (!isBull) { const ev = list.filter(s => s.sel && s.event).slice(0, 3); c1.push(...ev); }   // every event name gets a row (max 3)
     return { c1, c2, c3, c4 };
   };
   M.mos = { bull: colsFor(bulls, M.buyPicks, true), bear: colsFor(bears, M.sellPicks, false) };
@@ -803,7 +807,7 @@ function layout(Hd, M) {
   // text-lifted screens (S.crest2) give the index grid its own crest row, so the plume starts lower
   G.crest2 = !!S.crest2; G.T0 = 96; G.T1 = Hd - 12; G.P = (G.T1 - G.T0) / Math.max(1, M.lanes.length); G.yT = G.T0 + M.nBullAll * G.P;
   G.bandTop = 8; G.bandBot = Hd - 8;
-  G.anomRow = M.mos.bear.c1.some(s => s.event);
+  G.nEv = M.mos.bear.c1.filter(s => s.event).length; G.anomRow = G.nEv > 0;
   if (M.sideMode === "BULL") {
     G.bullH = G.bandBot - G.bandTop;
     G.yS = G.bandBot + 14;
@@ -815,7 +819,7 @@ function layout(Hd, M) {
     G.bearTop = G.bandTop;
     G.bearH = G.bandBot - G.bandTop;
   } else {
-    G.bullH = Math.round((G.bandBot - G.bandTop - 28) * (G.anomRow ? 0.4761 : 0.5));
+    G.bullH = Math.round((G.bandBot - G.bandTop - 28) * Math.max(0.42, 0.5 - 0.0239 * G.nEv));
     G.yS = G.bandTop + G.bullH + 14; G.bearTop = G.bandTop + G.bullH + 28; G.bearH = G.bandBot - G.bearTop;
   }
   G.A = { x0: 66, x1: 590 }; G.nowX = 590; G.gateX = 690; G.lensX1 = 810; G.C = { x0: 810, x1: 1340 }; G.D = { x0: 1368, x1: W - 16 };
@@ -824,7 +828,7 @@ function layout(Hd, M) {
   // text-lifted screens: #1 keeps ~1.4x the #2/#3 height (not ~1.6x) so the lifted #2/#3 text keeps a full chip column
   const k1 = G.crest2 ? 0.41 : 0.4435, k1b = G.crest2 ? 0.37 : 0.403;
   const h1 = G.bullH > 0 ? Math.max(200, Math.round(G.bullH * k1)) : 0; let rem = Math.max(0, G.bullH - h1 - 12); const h2 = Math.round(rem * 0.512), h3 = rem - h2;
-  const hA = 44, region = Math.max(0, G.bearH - (G.anomRow ? hA + 6 : 0)); const h1b = G.bearH > 0 ? Math.max(200, Math.round(G.bearH * (G.anomRow ? k1b : k1))) : 0; rem = Math.max(0, region - h1b - 12); const h2b = Math.round(rem * 0.508), h3b = rem - h2b;
+  const hA = 44, region = Math.max(0, G.bearH - G.nEv * (hA + 6)); const h1b = G.bearH > 0 ? Math.max(200, Math.round(G.bearH * (G.anomRow ? k1b : k1))) : 0; rem = Math.max(0, region - h1b - 12); const h2b = Math.round(rem * 0.508), h3b = rem - h2b;
   G.tk = { h1, h2, h3, h1b, h2b, h3b, hA };
   G.laneY = k => G.T0 + (k + 0.5) * G.P;
   // tiles

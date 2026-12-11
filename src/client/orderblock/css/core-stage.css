@@ -148,6 +148,9 @@ canvas.cv{position:absolute;display:block;pointer-events:none}
 .tile .bd{position:absolute;inset:0;border-radius:inherit;border:1px solid rgba(var(--sc),var(--ba));pointer-events:none}
 .tile.pk{box-shadow:0 6px 14px rgba(0,0,0,.5),0 0 18px rgba(var(--sc),.18), inset 0 0 0 1px rgba(255,255,255,.04)}
 .tile.pk .bd{border-width:1.5px}
+/* +10% up-move (surge): cyan outline and glow, still an ordinary pick */
+.tile.surge .bd{border-color:rgba(63,230,255,.95);box-shadow:0 0 10px rgba(63,230,255,.45),inset 0 0 6px rgba(63,230,255,.18)}
+.ticket .surge{font-family:var(--f-ui);font-weight:700;letter-spacing:.1em;padding:2px 5px;margin-right:5px;border-radius:2px;background:rgba(63,230,255,.16);color:#9FF3FF;border:1px solid rgba(63,230,255,.55);white-space:nowrap}
 .tile canvas{position:absolute;left:0;top:0}
 .tile .plate{position:absolute;left:3px;top:3px;background:rgba(5,7,11,.72);border-radius:2px;padding:2px 5px 3px 4px;display:flex;flex-direction:column;align-items:flex-start;gap:1px;max-width:calc(100% - 28px)}
 .tile .tkr{display:inline-block;max-width:100%;font-family:var(--f-tk);font-weight:600;color:#F4F7FF;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.01em}

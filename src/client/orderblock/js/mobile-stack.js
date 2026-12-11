@@ -375,9 +375,10 @@ function phBuildFlow(B, phase) {
     const l = el('span', o.now ? 'now' : '', ha, o.s); css(l, { left: x0, width: w });
     const tk = el('i', '', ha); css(tk, { left: Math.round(o.al === 'r' ? o.x - 1 : o.x) });
   });
-  // the event's crash streak is labelled at its foot
-  const pb = m.lanes[m.lanes.length - 1];
-  if (pb && pb.event) { const c = el('span', 'phcrash', box, '⊘ ' + MINUS + Math.abs(pb.c).toFixed(2)); css(c, { left: X(66 + 126 / NT * 524) + 3, bottom: H - Y(Gp.T1 + 1) }); }
+  // the event stock is labelled at the end of its real lane (it used to sit under a scripted 11:21 streak)
+  const pb = m.bySym && m.bySym[m.eventSym];
+  const pg = pb && pb.event ? obEventGeo(pb, Gp.Q) : null;
+  if (pg) { const c = el('span', 'phcrash', box, '⊘ ' + MINUS + Math.abs(pb.c).toFixed(2)); css(c, { right: W - X(586), bottom: H - Y(pg.endY - 2) }); }
   // the two gate windows: captions and floating motes
   const nB = obWinN(1), nR = obWinN(-1);
   const capU = el('span', 'phwin up', box, `${PH_TRI[1]}TOP ${nB}`); css(capU, { right: W - X(696), bottom: H - (Y(Gp.T0) - 9) });
@@ -576,6 +577,21 @@ function phBuildEvent(B) {
   T.built = true; B.tiles.push(T); B.tileBy[s.s] = T;
   B.eventBay = { side: -1, s, el: bay, tile: T, bridge: br, TK };
   rec.bay = B.eventBay;
+  // further event names the same day (two crashes) get their own bay in the same section, shown as
+  // they are (the section's intro plays on the first bay)
+  m.mos.bear.c1.filter(x => x.event && x !== s).forEach(s2 => {
+    const bay2 = el('div', 'phbay ev' + (B.wide ? ' row' : ''), rec.el); bay2.dataset.k = s2.s;
+    phSideVars(bay2, -1, true);
+    const dock2 = el('div', 'phdock', bay2);
+    const T2 = { s: s2, key: 'c1', w: B.wide ? 166 : W, h: 44, side: -1, pick: 0, event: true };
+    if (B.wide) css(dock2, { width: 166, height: 44 });
+    buildTile(m, T2, dock2, 'stack');
+    const bc2 = B.wide ? el('div', 'phbrc', bay2) : bay2;
+    const br2 = phSideVars(el('div', 'bridge phbridge' + (B.wide ? ' h' : ''), bc2), -1, true); br2.dataset.k = s2.s;
+    const cc2 = B.wide ? el('div', 'phcard', bay2) : bay2;
+    buildAnomaly(m, { s: s2, w: B.wide ? W - 194 : W, h: 54 }, cc2, 'stack');
+    T2.built = true; B.tiles.push(T2); B.tileBy[s2.s] = T2;
+  });
 }
 function phBuildFoot(B) {
   const f = el('div', 'sfoot phfoot', B.body); f.dataset.anchor = 'end'; f.textContent = FOOT_TXT;
@@ -748,9 +764,12 @@ PH.drawOverlay = function (now) {
       });
       ctx.restore();
     } else if (h.kind === 'anomaly') {
-      const xs = 66 + 126 / NT * 524, y0 = Gp.Q(-1.1), q = ((now || 0) % 700) / 700;   // pulses like the desktop's (700 ms)
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.shadowColor = 'rgba(255,176,32,1)'; ctx.shadowBlur = 12 * k; ctx.fillStyle = `rgba(255,176,32,${(0.9 - 0.6 * q).toFixed(3)})`;
-      ctx.fillRect(xs - 1.4 * u, y0, 2.8 * u, Gp.T1 + 8 - y0); ctx.fillRect(xs, Gp.T1 + 2.5, 590 - xs, 2.6 * u); ctx.restore();
+      // the event stock's real lane pulses like the desktop's (700 ms)
+      const g = obEventGeo(M.bySym[M.eventSym], Gp.Q), q = ((now || 0) % 700) / 700;
+      if (g) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.shadowColor = 'rgba(255,176,32,1)'; ctx.shadowBlur = 12 * k; ctx.lineJoin = 'round';
+        ctx.strokeStyle = `rgba(255,176,32,${(0.9 - 0.6 * q).toFixed(3)})`; ctx.lineWidth = 1.8 * u; strokePts(ctx, g.pts); ctx.restore();
+      }
     }
   } finally { G = g0; }
 };
@@ -1609,7 +1628,7 @@ PH.intro.flow = sec => {
   const fl = (x, y, r, rgb, dur, a, dl) => PX.flashes.push({ x, y, r, rgb, t0: performance.now() + (dl || 0), dur, a });
   const rect = (rc, rgb, dur, a) => PX.flashes.push({ rect: rc, rgb, t0: performance.now(), dur, a });
   const ax = cv.axis, yz = Y(Gp.yT), up = (Gp.yT - ax._y) * F.fx, dn = (ax._y + ax._h - Gp.yT) * F.fx;
-  const pb = M.lanes[M.lanes.length - 1], xs = 66 + 126 / NT * 524;
+  const pb = M.bySym[M.eventSym], pg = pb && pb.event ? obEventGeo(pb, Gp.Q) : null;
   phRun('flow', 2950, (at, tw) => {
     at(0, () => { phPop(F.node.beacon); fl(66, Gp.yT, 40, '232,241,255', 600, 1); });
     // the replay: plume, walls and the zero split open left → right behind the scan head (09:15 → NOW)
@@ -1629,8 +1648,8 @@ PH.intro.flow = sec => {
       const x = parseFloat(tk.style.left), lb = tk.previousElementSibling;
       at(T0 + TD * easeInv(easeInOutCubic, clamp((x - x0) / (x1 - x0), 0, 0.999)), () => { tk.classList.add('in'); if (lb) lb.classList.add('in'); });
     });
-    if (pb && pb.event) {                                           // the event's crash column: amber double flash
-      const t = T0 + TD * easeInv(easeInOutCubic, (xs - 66) / 524), rc = [xs - 2, Gp.Q(-1.1), 4, Gp.T1 + 8 - Gp.Q(-1.1)];
+    if (pg) {                                                       // the event's biggest real 3-minute move: amber double flash
+      const t = T0 + TD * easeInv(easeInOutCubic, clamp((pg.x - 66) / 524, 0, 0.999)), rc = [pg.x - 2, pg.y0 - 2, 4, Math.max(6, pg.y1 - pg.y0 + 4)];
       at(t, () => rect(rc, '255,176,32', 180, 0.9)); at(t + 260, () => rect(rc, '255,176,32', 180, 0.9));
       at(t + 300, () => { const c = box.querySelector('.phcrash'); if (c) c.classList.add('in'); });
     }

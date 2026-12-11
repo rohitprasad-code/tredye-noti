@@ -180,7 +180,10 @@ Each tile in the funnel (top 20 contenders per side) is a **volume-at-price ladd
 
 - **Every lane is the stock's real session path.** One 1-minute tape per stock is built from live Upstox ticks and backfilled from Upstox's 1-minute intraday candles once a day (`src/engine/live-path.js`, saved in `data/live-candles/` so restarts do not re-fetch). Lanes and order blocks use 3-minute candles from it, charts and tiles 5-minute candles — so a lane and its chart are the same data. A lane is modelled only when a stock has no candles from 09:15 yet, and the hover card then says `Path: modelled`.
 - **Time (horizontal):** 09:15 → now across the full width while the market is open (the session stretches to fit as the day goes on); the whole session after the close.
-- **Height (vertical): a price-like % scale** — one linear scale, the same px per 1% above and below the zero line, sized so every stock's current % fits. A lane has the shape of its own chart. The zero line sits at the breadth split (more advancers → more room above). After NOW, a short curve hands each lane to its rank row in the ladder.
+- **Height (vertical): % change, each side filling its own space.** The zero line sits at the bullish / bearish split by count (e.g. 123 : 95 gives the bulls 123/218 of the height). The day's highest % touches the top edge and the lowest % the bottom edge; each side is linear, so a lane keeps the shape of its own chart. The two sides have their own px-per-% — read % across sides from the axis labels. After NOW, a short curve hands each lane to its rank row in the ladder.
+- **10%+ movers** are highlighted along their real path and labelled with their % at NOW (labels stack when several end close together):
+  - **Down 10% or more — amber "event":** `EVENT RISK · NO TRADE`, left out of the picks; each one (up to 3) gets its own event card.
+  - **Up 10% or more — cyan "surge":** still an ordinary bullish pick, with a cyan tile outline, a `▲ +10% SURGE` tag on its card and a line in the hover card.
 - The same live candles feed order-block detection, ATR and outcome tracking.
 - **Hover card honesty:** OI change, rupee flow and flow signals come from the Tredye feed; when that feed is not from today they are greyed with its last-update date. Order-block levels and the full-day chart appear only for the top 20 per side, whose candles are real.
 

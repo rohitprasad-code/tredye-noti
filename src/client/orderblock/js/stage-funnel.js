@@ -3,9 +3,11 @@ const COL = {
   bull: '#19E58C', bullHi: '#7CFFC4', bullHot: '#C9FFE9', bullDeep: '#0E7A49', bullMute: '#1E9E6E',
   bear: '#FF3B5C', bearHi: '#FF9AA8', bearHot: '#FFD3DC', bearDeep: '#A3172E', bearMute: '#C23A52',
   spine: '#E8F1FF', nifty: '#F4F7FB', wall: '#2F6BFF', vwap: '#6FA3FF', neutral: '#3A4658', amber: '#FFB020', crash: '#FF6A4D', slate: '#4A5468',
+  surge: '#3FE6FF',   // +10% up-moves (bear-side −10% events stay amber)
   ink: '#EEF3FA', ink2: '#9AA8BD', ink3: '#5E6C82', ink4: '#3F4B5E', hair: '#1A2433'
 };
 const SC = { 1: '25,229,140', '-1': '255,59,92' };
+const SURGE_RGB = '63,230,255', EVENT_RGB = '255,176,32';
 const SCHI = { 1: '124,255,196', '-1': '255,154,168' };
 const SCHOT = { 1: '201,255,233', '-1': '255,211,220' };
 const sideCol = (side, k = '') => COL[(side > 0 ? 'bull' : 'bear') + k];
@@ -84,46 +86,59 @@ function glowSprite(rgb, r) {
   x.fillStyle = g; x.fillRect(0, 0, d, d); return c;
 }
 
-/* ================= funnel axis: a price-like % scale =================
-   Height is the stock's % change on ONE linear scale — the same px per 1% above and below the zero
-   line — so a lane has the shape of its own price chart. (It used to be a rank-quantile map with an
-   asinh horn: height came from how a % ranked among all stocks, which flattened big movers against
-   the top and made a lane look nothing like its chart.)
-   The scale fits the day's real range (99.5th percentile of every lane's points each side, so one
-   outlier cannot squash the rest); anything beyond is pinned to the edge. The zero line stays at the
-   breadth split (yT), so more advancers still means more room above it.
-   Idempotent: every zone-A entry point calls it, whoever builds G. G.Qrank keeps the old rank map. */
+/* ================= funnel axis: % change, each side filling its own space =================
+   The zero line sits at the bullish / bearish split by count (yT = T0 + nBull × P): 123 bulls and
+   95 bears give the bulls 123/218 of the height above it. Above zero, 0% … the day's highest % maps
+   onto zero line … top edge; below zero, 0% … the lowest % onto zero line … bottom edge. So the
+   highest name touches the top, the lowest the bottom, and each side uses all of its own space.
+   Within a side the scale is linear, so a lane keeps the shape of its price chart; the two sides
+   have their own px-per-%, so compare % across sides by the axis labels, not by distance.
+   The highest / lowest are over every lane's whole path (and every current %), so nothing clips.
+   Idempotent: every zone-A entry point calls it, whoever builds G. G.Qrank keeps the rank map. */
 function warpQ(G, model) {
   if (!G || G._pctScale) return G;
   const m = model || (typeof M !== 'undefined' ? M : null);
   const yT = G.yT, T0 = G.T0, T1 = G.T1;
-  const pos = [], neg = [];
-  let endHi = 0, endLo = 0;   // every stock's current % must be on the scale (the top movers matter most)
+  let hi = 0, lo = 0;
   ((m && m.lanes) || []).forEach(s => {
-    const p = s.pctPlume || s.pct; if (!p) return;
-    for (let t = 0; t < p.length; t += 3) { const v = p[t]; if (v > 0) pos.push(v); else if (v < 0) neg.push(-v); }
-    if (typeof s.c === 'number') { endHi = Math.max(endHi, s.c); endLo = Math.max(endLo, -s.c); }
+    const p = s.pctPlume || s.pct;
+    if (p) for (let t = 0; t < p.length; t++) { const v = p[t]; if (v > hi) hi = v; else if (v < lo) lo = v; }
+    if (typeof s.c === 'number') { hi = Math.max(hi, s.c); lo = Math.min(lo, s.c); }
   });
-  const q = (a, f) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * f))]; };
-  // range: the 99.5th percentile of all points, but never less than the biggest current move (+5% headroom),
-  // so only a brief intraday extreme can touch the edge
-  const rp = Math.max(0.25, q(pos, 0.995), endHi * 1.05), rn = Math.max(0.25, q(neg, 0.995), endLo * 1.05);
-  const k = Math.max(1e-6, Math.min((yT - T0 - 2) / rp, (T1 - yT - 2) / rn));   // px per 1%, both sides
+  hi = Math.max(hi, 0.05); lo = Math.min(lo, -0.05);
+  const kUp = Math.max(1e-6, (yT - T0) / hi);    // px per 1% above zero
+  const kDn = Math.max(1e-6, (T1 - yT) / -lo);   // px per 1% below zero
   G.Qrank = G.Q;
-  G.pxPerPct = k;
-  G.pctRange = [-(T1 - yT) / k, (yT - T0) / k];   // the % values at the bottom and top edges
-  G.hornR = 0.2 * k;                              // ±0.2% band around zero: "still with the crowd"
-  G.Q = v => clamp(yT - v * k, T0, T1);
+  G.kUp = kUp; G.kDn = kDn; G.pxPerPct = Math.min(kUp, kDn);
+  G.pctRange = [lo, hi];                          // the % at the bottom and top edges
+  G.hornR = 0.2 * Math.min(kUp, kDn);            // ±0.2% band around zero: "still with the crowd"
+  G.Q = v => clamp(v >= 0 ? yT - v * kUp : yT - v * kDn, T0, T1);
   G._pctScale = true;
   return G;
 }
+/* An event stock (a 10%+ move) from its real lane: its points on the funnel, and the 3-minute step of its
+   biggest move in the direction of the day (x, and the y span of that step). Replaces a scripted "crash
+   streak" that was drawn at a fixed 11:21 from −1.1% to the bottom whatever the stock actually did. */
+function obEventGeo(s, Q) {
+  const p = s && s.pctPlume; if (!p || !Q) return null;
+  const cw = 524 / 125, dir = s.c < 0 ? -1 : 1, pts = [[66, Q(p[0])]];
+  let best = 0, bc = 0;
+  for (let c = 0; c < 125; c++) {
+    pts.push([66 + (c + 1) * cw, Q(p[3 * c + 3])]);
+    const d = dir * (p[3 * c + 3] - p[3 * c]);
+    if (d > best) { best = d; bc = c; }
+  }
+  const ya = Q(p[3 * bc]), yb = Q(p[3 * bc + 3]);
+  return { pts, x: 66 + (bc + 1) * cw, y0: Math.min(ya, yb), y1: Math.max(ya, yb), endY: Q(s.c) };
+}
 /* tick values for the % axis: a round step giving about 4–7 ticks per side */
 function obPctTicks(lo, hi) {
-  const span = Math.max(Math.abs(lo), Math.abs(hi));
-  const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].find(s => span / s <= 6) || 10;
-  const out = [];
-  for (let v = 0; v <= hi + 1e-9; v += step) out.push(+v.toFixed(2));
-  for (let v = -step; v >= lo - 1e-9; v -= step) out.push(+v.toFixed(2));
+  // each side has its own scale, so each gets its own round step (about 3–6 labels a side)
+  const stepFor = span => [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].find(s => span / s <= 5) || 10;
+  const up = stepFor(Math.abs(hi)), dn = stepFor(Math.abs(lo));
+  const out = [0];
+  for (let v = up; v <= hi + 1e-9; v += up) out.push(+v.toFixed(2));
+  for (let v = -dn; v >= lo - 1e-9; v -= dn) out.push(+v.toFixed(2));
   return out.sort((a, b) => b - a);
 }
 
@@ -576,16 +591,33 @@ function drawPlume(M, G, wrap) {
     }
   });
   ctx.restore();
-  // POLICYBZR crash
-  const pb = M.lanes[M.lanes.length - 1];
-  if (pb && pb.event) {
-    const xs = xOfT(126), y0 = G.Q(-1.1), y1 = G.T1 + 8;
-    ctx.save(); const gg = ctx.createLinearGradient(0, y0, 0, y1); gg.addColorStop(0, COL.amber); gg.addColorStop(.5, COL.crash); gg.addColorStop(1, COL.bear);
-    ctx.shadowColor = 'rgba(255,106,77,.9)'; ctx.shadowBlur = 10 * S.k; ctx.fillStyle = gg; ctx.fillRect(xs - 1, y0, 2, y1 - y0);
-    ctx.fillRect(xs - 1, G.T1 + 3, 590 - xs, 2);
+  // 10%+ movers: their real lane highlighted and labelled with their % at NOW — amber for −10% event
+  // names (EVENT RISK · NO TRADE), cyan for +10% surges (still ordinary picks)
+  const evLabels = [];
+  M.lanes.filter(s => s.event || s.surge).forEach(s => {
+    const g = obEventGeo(s, G.Q); if (!g) return;
+    const rgb = s.surge ? SURGE_RGB : EVENT_RGB;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.shadowColor = s.surge ? `rgba(${SURGE_RGB},.9)` : 'rgba(255,106,77,.9)'; ctx.shadowBlur = 8 * S.k; ctx.strokeStyle = `rgba(${rgb},.85)`; ctx.lineWidth = 1.4; ctx.lineJoin = 'round';
+    ctx.beginPath(); g.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = 'rgba(255,176,32,.9)'; ctx.font = `700 ${8.5 * S.tx}px ${FONT_NUM}`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-    if (S.tier3 && !S.noText) ctx.fillText('⊘ ' + MINUS + Math.abs(pb.c).toFixed(2), xs + 5, G.T1 + 1);
+    evLabels.push({ s, y: g.endY });
+  });
+  // labels sit just inside their lane's end; two names ending at the same % (two crashes the same day)
+  // would print on top of each other, so they stack one line apart, kept inside the funnel
+  if (evLabels.length && S.tier3 && !S.noText) {
+    const fs = 8.5 * S.tx, gap = fs + 3;
+    ctx.font = `700 ${fs}px ${FONT_NUM}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    evLabels.forEach(l => { l.y = clamp(l.y + (l.s.c < 0 ? -fs * 0.8 : fs * 0.8), G.T0 + gap / 2, G.T1 - gap / 2); });
+    evLabels.sort((a, b) => a.y - b.y);
+    for (let it = 0; it < 20; it++) for (let i = 1; i < evLabels.length; i++) {
+      const d = evLabels[i].y - evLabels[i - 1].y; if (d >= gap) continue;
+      const p = (gap - d) / 2; evLabels[i - 1].y -= p; evLabels[i].y += p;
+    }
+    // keep the stack inside the funnel (push the whole stack back if its edge overflowed)
+    const over = evLabels[evLabels.length - 1].y - (G.T1 - gap / 2); if (over > 0) evLabels.forEach(l => { l.y -= over; });
+    const under = (G.T0 + gap / 2) - evLabels[0].y; if (under > 0) evLabels.forEach(l => { l.y += under; });
+    evLabels.forEach(l => { ctx.fillStyle = `rgba(${l.s.surge ? SURGE_RGB : EVENT_RGB},.95)`; ctx.fillText((l.s.surge ? '▲ ' : '⊘ ') + l.s.s + ' ' + pctStr(l.s.c), 584, l.y); });
   }
   if (!S.noText) {
   // time axis
