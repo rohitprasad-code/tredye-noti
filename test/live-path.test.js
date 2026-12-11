@@ -115,3 +115,24 @@ test('live path: refresh while trading every 15 minutes, once after the close, n
   assert.equal(t.needsRefresh('R', at('20:00')), false);            // complete; nothing more to fetch
   assert.equal(t.needsRefresh('R', Date.parse('2026-12-12T11:00:00+05:30')), false); // Saturday: same session
 });
+
+test('tape flow: POC, CVD and buy % from 1-minute candles', () => {
+  const { tapeFlowStats } = require('../src/engine/tape-flow');
+  const t0 = Date.parse('2026-12-11T09:15:00+05:30') / 1000;
+  // [t, o, h, l, c, v]: two up bars, one down bar, one flat bar above the previous close, one flat bar
+  const bars = [
+    [t0, 100, 101, 99.8, 100.8, 1000],        // up   +1000
+    [t0 + 60, 100.8, 101.2, 100.6, 101, 3000], // up   +3000  (heavy volume around 100.6–101.2)
+    [t0 + 120, 101, 101.1, 100.4, 100.5, 500], // down −500
+    [t0 + 180, 100.7, 100.7, 100.7, 100.7, 200], // flat, above prev close 100.5 → up +200
+    [t0 + 240, 100.7, 100.9, 100.6, 100.7, 0],   // no volume: ignored
+    [t0 + 300, 100.7, 101, 100.6, 100.7, 300], // flat, equal to prev close → no side
+  ];
+  const v = tapeFlowStats(bars, { bins: 20 });
+  assert.equal(v.bars, 5);
+  assert.equal(v.volume, 5000);
+  assert.equal(v.cvd, 1000 + 3000 - 500 + 200);
+  assert.equal(v.buyPct, Math.round(4200 / 4700 * 10000) / 100);
+  assert.ok(v.poc > 100.6 && v.poc < 101.2, `POC ${v.poc} sits where most volume traded`);
+  assert.equal(tapeFlowStats(bars.slice(0, 3)), null);   // too few bars
+});

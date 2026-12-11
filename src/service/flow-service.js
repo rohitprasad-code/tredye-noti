@@ -10,7 +10,8 @@ const { UpstoxClient, normalizeBearerToken, decodeJwtClaims } = require('../upst
 const { scoreAndRankUniverse, trailingRangePct } = require('../engine/flow');
 const { locateActionableOB } = require('../engine/orderblocks');
 const { compactIntradayPath } = require('../engine/intraday-path');
-const { LivePathTracker, sessionDay, sessionLive } = require('../engine/live-path');
+const { LivePathTracker, sessionDay, sessionLive, istDay } = require('../engine/live-path');
+const { tapeFlowStats } = require('../engine/tape-flow');
 const {
   buildOrderBlockRealData,
   getDirectionalFlowMetrics,
@@ -419,6 +420,8 @@ class TredyeFlowService {
         // when the Tredye order-flow feed last updated (ms): its CVD, OI change and flow signals are
         // only as fresh as this; the page flags them when it is not today
         flowAsof: this.state.orderflowMeta?.asof ? this.state.orderflowMeta.asof * 1000 : null,
+        // POC / CVD / buy % behind the flow checks: today's tape when the Tredye feed is stale
+        flowSource: this.state.flowSource || 'TREDYE',
         realLanes: stocksOut.filter(s => s.q).length,
         // the session the lanes and charts show: today while it trades, else the last trading session
         session: sessionDay(Date.now()),
@@ -592,6 +595,7 @@ class TredyeFlowService {
         }
       }
 
+      this.applyTapeFlow(stocks);
       const ranked = scoreAndRankUniverse(stocks, this.buildScoreOptions());
       this.state.flowBySymbol = ranked.bySymbol;
       this.state.sectors = ranked.sectors;
@@ -857,9 +861,50 @@ class TredyeFlowService {
     return { ...this.config, volPctBySymbol };
   }
 
+  /**
+   * When the Tredye feed is not from the current session, the flow inputs only it supplies — POC,
+   * CVD, and buy % until the live buy/sell classifier is reliable — belong to a stale day. Replace
+   * them from each stock's own live 1-minute tape (src/engine/tape-flow.js), so the 5 checks, the
+   * strength score and the Setup / Strongest Flow sorts rank on today's data. Cached per stock until
+   * its tape changes. Returns how many stocks were refreshed.
+   */
+  applyTapeFlow(stocks) {
+    const asof = this.state.orderflowMeta?.asof ? this.state.orderflowMeta.asof * 1000 : 0;
+    const now = Date.now();
+    this.state.flowSource = asof && istDay(asof) === sessionDay(now) ? 'TREDYE' : 'UPSTOX_TAPE';
+    if (this.state.flowSource !== 'UPSTOX_TAPE') return 0;
+    this.tapeFlowCache = this.tapeFlowCache || new Map();
+    let n = 0;
+    for (const s of stocks) {
+      const candles = this.livePaths.candles(s.symbol, now, 1);
+      if (candles.length < 5) continue;
+      const last = candles[candles.length - 1];
+      const key = `${candles.length}:${last[4]}:${last[5]}`;
+      let hit = this.tapeFlowCache.get(s.symbol);
+      if (!hit || hit.key !== key) {
+        const v = tapeFlowStats(candles);
+        if (!v) continue;
+        hit = { key, v };
+        this.tapeFlowCache.set(s.symbol, hit);
+      }
+      const v = hit.v;
+      s.poc = v.poc;
+      s.cvd = v.cvd;
+      if (!(Number(s.volume) >= v.volume)) s.volume = v.volume;
+      if (s.buy_pct_src !== 'UPSTOX_AGGRESSOR' && v.buyPct !== null) {
+        s.buy_pct = v.buyPct;
+        s.buy_pct_src = 'UPSTOX_TAPE';
+      }
+      s.flow_src = 'UPSTOX_TAPE';
+      n++;
+    }
+    return n;
+  }
+
   recomputeFromCurrentStocks() {
     const stocks = [...this.state.stocksBySymbol.values()];
     if (stocks.length === 0) return;
+    this.applyTapeFlow(stocks);
     const ranked = scoreAndRankUniverse(stocks, this.buildScoreOptions());
     this.state.flowBySymbol = ranked.bySymbol;
     this.state.sectors = ranked.sectors;

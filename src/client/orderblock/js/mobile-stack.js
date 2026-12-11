@@ -1659,9 +1659,9 @@ PH.intro.flow = sec => {
       F.cnt.all.classList.add('cntpop'); phPopNode('flow');
     });
     tw(1750, 600, f => { phClipX(F, cv.ladder, 584 + 118 * f); phClipZ(F, 590 + 100 * f); }, PX_O3);   // the ladder grows
-    at(2070, () => {                                                // herd ghost impacts settle into the gate strip
-      const r = mulberry32(11);
-      M.lanes.forEach((s, k) => { if (s.sel || r() > 0.35) return; fl(686, Gp.laneY(k), 6, s.side > 0 ? '30,158,110' : '194,58,82', 220, 0.55, r() * 260); });
+    at(2070, () => {                                                // herd impacts: every mover outside the top 20 (±1%+), bigger first
+      const mv = M.lanes.map((s, k) => ({ s, k })).filter(o => !o.s.sel && Math.abs(o.s.c) >= 1), mx = Math.max(1, ...mv.map(o => Math.abs(o.s.c)));
+      mv.forEach(({ s, k }) => fl(686, Gp.laneY(k), 6, s.side > 0 ? '30,158,110' : '194,58,82', 220, 0.55, 260 * (1 - Math.abs(s.c) / mx)));
     });
     at(2300, () => {                                                // the contenders flash at their windows: the gate
       M.selected.forEach((s, i) => fl(690, Gp.laneY(s.lane), 8, s.event ? '255,176,32' : SC[s.side], 160, 1, i * 4));

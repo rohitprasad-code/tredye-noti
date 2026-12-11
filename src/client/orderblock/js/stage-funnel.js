@@ -580,7 +580,10 @@ function drawPlume(M, G, wrap) {
     const pts = raw.map((y, i) => { if (i === 0 || i === raw.length - 1) return [i ? xOfC(i - 1) : 66, y]; const a = raw[Math.max(0, i - 1)], b = raw[Math.min(raw.length - 1, i + 1)]; return [xOfC(i - 1), (a + 2 * y + b) / 4]; });
     // alpha rises through the breakout leg (dim while it falls/rises through the crowd, bright once it has left it),
     // drawn as runs of quantised alpha so joints never double up under 'lighter'
-    const aPre = .13, aPost = s.pick ? .62 : .36, ce = Math.max(cb + 2, Math.floor((s.ubPlumeEnd || s.ub + .02) * NC));
+    // the active sort's top 20 a side stay readable along their whole path (they were near-invisible
+    // before their order-block time, so under Setup / Strongest Flow — whose leaders are often small
+    // movers inside the crowd — the left side showed nothing of what the sort picked)
+    const aPre = s.pick ? .34 : .2, aPost = s.pick ? .7 : .4, ce = Math.max(cb + 2, Math.floor((s.ubPlumeEnd || s.ub + .02) * NC));
     const aAt = i => i <= cb + 1 ? aPre : aPre + (aPost - aPre) * Math.pow(smoothstep(cb + 1, ce + 1, i), 1.6);
     let i0 = 0;
     while (i0 < pts.length - 1) {
@@ -603,8 +606,25 @@ function drawPlume(M, G, wrap) {
     ctx.restore();
     evLabels.push({ s, y: g.endY });
   });
-  // labels sit just inside their lane's end; two names ending at the same % (two crashes the same day)
-  // would print on top of each other, so they stack one line apart, kept inside the funnel
+  // the active sort's 3 picks a side are named at their lane's end too, so switching between Max Gains,
+  // Setup Score and Strongest Flow visibly changes which lanes the left side calls out
+  M.lanes.filter(s => s.pick && !s.event && !s.surge).forEach(s => evLabels.push({ s, y: G.Q(s.c), pick: true }));
+  // market breadth: (advancers − decliners) ÷ stocks at every 3-minute step, from the real paths, drawn
+  // as a white line around the zero line (above it when more names are up) and named at NOW
+  const br = obBreadth(M);
+  if (br) {
+    const B = Math.min(70, 0.4 * Math.min(G.yT - G.T0, G.T1 - G.yT)), yOf = b => G.yT - b * B;
+    const pts = [[66, yOf(br.series[0])]]; br.series.forEach((b, c) => pts.push([66 + (c + 1) * (524 / 125), yOf(b)]));
+    ctx.save(); ctx.lineJoin = 'round';
+    ctx.globalAlpha = 0.18; ctx.fillStyle = '#E8F1FF'; ctx.beginPath(); ctx.moveTo(66, G.yT); pts.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.lineTo(590, G.yT); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(5,8,13,.85)'; ctx.lineWidth = 3; ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    ctx.strokeStyle = 'rgba(232,241,255,.95)'; ctx.lineWidth = 1.2; ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    ctx.restore();
+    M.breadth = br;
+    evLabels.push({ s: { c: br.now >= 0 ? 1 : -1 }, y: yOf(br.now), text: `breadth ${br.up}↑ ${br.down}↓`, rgb: '232,241,255' });
+  }
+  // labels sit just inside their lane's end; names ending at nearly the same % would print on top of
+  // each other, so they stack one line apart, kept inside the funnel
   if (evLabels.length && S.tier3 && !S.noText) {
     const fs = 8.5 * S.tx, gap = fs + 3;
     ctx.font = `700 ${fs}px ${FONT_NUM}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -617,7 +637,14 @@ function drawPlume(M, G, wrap) {
     // keep the stack inside the funnel (push the whole stack back if its edge overflowed)
     const over = evLabels[evLabels.length - 1].y - (G.T1 - gap / 2); if (over > 0) evLabels.forEach(l => { l.y -= over; });
     const under = (G.T0 + gap / 2) - evLabels[0].y; if (under > 0) evLabels.forEach(l => { l.y += under; });
-    evLabels.forEach(l => { ctx.fillStyle = `rgba(${l.s.surge ? SURGE_RGB : EVENT_RGB},.95)`; ctx.fillText((l.s.surge ? '▲ ' : '⊘ ') + l.s.s + ' ' + pctStr(l.s.c), 584, l.y); });
+    evLabels.forEach(l => {
+      const rgb = l.rgb || (l.pick ? SCHI[l.s.side] : l.s.surge ? SURGE_RGB : EVENT_RGB);
+      const mark = l.pick ? `#${l.s.pick} ` : l.s.surge ? '▲ ' : '⊘ ';
+      const txt = l.text || mark + l.s.s + ' ' + pctStr(l.s.c), tw = ctx.measureText(txt).width;
+      // dark backing: picks often end inside the brightest part of the heat, next to the zero line
+      ctx.fillStyle = 'rgba(5,8,13,.78)'; roundRect(ctx, 584 - tw - 4, l.y - fs / 2 - 1.5, tw + 7, fs + 3, 2); ctx.fill();
+      ctx.fillStyle = `rgba(${rgb},.98)`; ctx.fillText(txt, 584, l.y);
+    });
   }
   if (!S.noText) {
   // time axis
@@ -639,25 +666,84 @@ function drawWalls(M, G, wrap) {
   const X0 = 60, Y0 = G.T0 - 10, W = 540, H = G.T1 - G.T0 + 40;
   const { cv, ctx } = stageCanvas(wrap, X0, Y0, W, H, 'dimmable');
   cv.id = 'cvWalls';
-  const lv = [2, 1, 0.5, -0.5, -0.75, -1, -1.25, -1.5, -2];
-  const cnt = lv.map(v => M.stocks.filter(s => Math.abs(s.c - v) <= 0.1).length); const cmax = Math.max(...cnt, 1), cmin = Math.min(...cnt);
-  const herd = M.stocks.filter(s => !s.sel);
-  const med = []; for (let c = 0; c < 125; c++) { const a = herd.map(s => s.pctPlume[3 * c + 3]).sort((x, y) => x - y); med.push(a[a.length >> 1]); }
-  const cw = 524 / 125; M.walls = [];
-  lv.forEach((v, i) => {
-    const r = rng('wall', String(v)); const c0 = 5 + Math.floor(r() * 30);
-    const f = (cnt[i] - cmin) / Math.max(1, cmax - cmin);
-    const th = 2 + 3 * f, al = 0.16 + 0.22 * f; const y = G.Q(v);
-    let cEnd = 124, consumed = false;
-    for (let c = c0 + 1; c < 125; c++) { if ((med[c - 1] - v) * (med[c] - v) <= 0 && Math.abs(med[c] - med[c - 1]) > 0) { cEnd = c; consumed = true; break; } }
-    const x0 = 66 + c0 * cw, x1 = consumed ? 66 + (cEnd + .5) * cw : 590;
+  M.walls = [];
+  const walls = obCrowdWalls(M);
+  const cw = 524 / 125;
+  walls.forEach(w => {
+    const y = G.Q(w.v), th = 2 + 3 * w.f, al = 0.16 + 0.24 * w.f;
+    const x0 = 66 + w.c0 * cw, x1 = w.left ? 66 + (w.c1 + 0.5) * cw : 590;
     ctx.save(); ctx.shadowColor = 'rgba(47,107,255,.7)'; ctx.shadowBlur = 8 * S.k;
     const g = ctx.createLinearGradient(x0, 0, x1, 0); g.addColorStop(0, `rgba(47,107,255,0)`); g.addColorStop(.08, `rgba(47,107,255,${al})`); g.addColorStop(1, `rgba(47,107,255,${al})`);
     ctx.fillStyle = g; ctx.fillRect(x0, y - th / 2, x1 - x0, th); ctx.restore();
-    if (consumed) { ctx.save(); ctx.shadowColor = '#fff'; ctx.shadowBlur = 8 * S.k; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x1, y, 1.5, 0, 7); ctx.fill(); ctx.restore(); }
-    M.walls.push({ v, y, x0, x1, th, al, consumed });
+    // the crowd left this level before NOW: a white dot where it emptied
+    if (w.left) { ctx.save(); ctx.shadowColor = '#fff'; ctx.shadowBlur = 8 * S.k; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x1, y, 1.5, 0, 7); ctx.fill(); ctx.restore(); }
+    if (S.tier3 && !S.noText) {
+      ctx.font = `600 ${7.5 * S.tx}px ${FONT_NUM}`; ctx.textAlign = 'left'; ctx.textBaseline = w.v > 0 ? 'bottom' : 'top';
+      ctx.fillStyle = 'rgba(111,163,255,.85)'; ctx.fillText(pctStr(w.v), x0 + 10, y + (w.v > 0 ? -th / 2 - 1 : th / 2 + 1));
+    }
+    M.walls.push({ v: w.v, y, x0, x1, th, al, consumed: w.left });
   });
   return cv;
+}
+
+/* market breadth from the real lanes: at each of the 125 three-minute steps, (up − down) / n.
+   `now` is the latest value, `up` / `down` the counts at NOW. null when no lane has a real path. */
+function obBreadth(M) {
+  const use = (M.lanes || []).filter(s => s.pctReal);
+  if (use.length < 20) return null;
+  const series = [];
+  for (let c = 0; c < 125; c++) {
+    let up = 0, dn = 0;
+    use.forEach(s => { const v = s.pctPlume[3 * c + 3]; if (v > 0) up++; else if (v < 0) dn++; });
+    series.push((up - dn) / use.length);
+  }
+  let up = 0, down = 0; use.forEach(s => { if (s.c > 0) up++; else if (s.c < 0) down++; });
+  return { series, now: series[124], up, down, n: use.length };
+}
+/* ================= crowd walls: the day's busiest % levels =================
+   Real "walls" in the market: across every stock with a real path, the % levels where the most
+   stock-minutes were spent (outside the ±0.15% crowd at zero). Up to 2 peaks a side. Each wall starts
+   at the first 3-minute step where that level held at least 40% of its own peak crowd, and stays open
+   to NOW unless the crowd later fell below 25% of that peak for good — then it ends where it emptied
+   (`left`). `f` (0–1) is the level's share of the busiest wall, for thickness and strength.
+   (Replaces 9 fixed levels whose start time was random.) */
+function obCrowdWalls(M) {
+  const lanes = (M.lanes || []).filter(s => s.pctReal || s.pctPlume);
+  const real = lanes.filter(s => s.pctReal);
+  const use = real.length >= 20 ? real : lanes;
+  if (!use.length) return [];
+  let lo = 0, hi = 0;
+  use.forEach(s => { const p = s.pctPlume; for (let c = 0; c < 125; c++) { const v = p[3 * c + 3]; if (v > hi) hi = v; if (v < lo) lo = v; } });
+  const bw = Math.max(0.05, (hi - lo) / 120);                     // bin width in %
+  const nb = Math.ceil((hi - lo) / bw) + 1, binOf = v => Math.min(nb - 1, Math.max(0, Math.floor((v - lo) / bw)));
+  const occ = new Float64Array(nb), perCol = [];                   // stock-steps per level, and per step
+  for (let c = 0; c < 125; c++) {
+    const row = new Uint16Array(nb);
+    use.forEach(s => { const b = binOf(s.pctPlume[3 * c + 3]); row[b]++; occ[b]++; });
+    perCol.push(row);
+  }
+  // smooth, then take local peaks away from zero
+  const sm = Array.from(occ, (_, i) => (occ[i - 1] || 0) * 0.25 + occ[i] * 0.5 + (occ[i + 1] || 0) * 0.25);
+  // a wall is a crowd: at least 5 different stocks (or 3% of them) must have passed through the level
+  const minNames = Math.max(5, Math.ceil(use.length * 0.03));
+  const names = i => use.filter(s => { const p = s.pctPlume; for (let c = 0; c < 125; c++) { const b = binOf(p[3 * c + 3]); if (b >= i - 1 && b <= i + 1) return true; } return false; }).length;
+  const peaks = [];
+  for (let i = 1; i < nb - 1; i++) {
+    const v = lo + (i + 0.5) * bw;
+    if (Math.abs(v) < 0.15) continue;
+    if (sm[i] >= sm[i - 1] && sm[i] > sm[i + 1] && names(i) >= minNames) peaks.push({ i, v, n: sm[i] });
+  }
+  const pick = side => peaks.filter(p => Math.sign(p.v) === side).sort((a, b) => b.n - a.n).slice(0, 2);
+  const chosen = [...pick(1), ...pick(-1)];
+  if (!chosen.length) return [];
+  const nMax = Math.max(...chosen.map(p => p.n));
+  return chosen.map(p => {
+    const counts = perCol.map(row => (row[p.i - 1] || 0) + row[p.i] + (row[p.i + 1] || 0));
+    const peak = Math.max(...counts, 1);
+    let c0 = counts.findIndex(n => n >= 0.4 * peak); if (c0 < 0) c0 = 0;
+    let c1 = 124; while (c1 > c0 && counts[c1] < 0.25 * peak) c1--;
+    return { v: Math.round(p.v * 100) / 100, c0, c1, left: c1 < 124 - 2, f: p.n / nMax };
+  });
 }
 
 /* ================= sector chips ================= */
@@ -702,10 +788,20 @@ function buildChips(M, G, root) {
 /* how many contenders a side has: the gate window on that side holds exactly them (the server picks the top 20 a
    side; a short side has fewer, and the bearish window ends at the last lane whatever the universe size) */
 function obWinN(side) { const L = M && M.selected; return L ? L.filter(s => s.side === side).length : 20; }
+/* what the active sort ranks by, so a ladder bar's length shows the same thing as its row order:
+   Max Gains → |%|; Setup Score → setupScore; Strongest Flow → agree count first, then strength
+   (the server's order). It used to be |%| under every sort, so under Setup / Flow long bars sat at
+   random rows. */
+function obSortMetric(s) {
+  const sort = (obMeta().filter || {}).sort || 'MAX_GAINS';
+  if (sort === 'SETUP_SCORE') return Math.max(0, Number(s.setupScore) || 0);
+  if (sort === 'FLOW_SCORE') return Math.max(0, (Number(s.flowAgree) || 0) * 100 + (Number(s.strengthScore) || 0));
+  return Math.abs(Number(s.c) || 0);
+}
 function ladderLen(M, s) {
   if (s.sel) return 98;
-  const L20 = s.side > 0 ? M.bulls : M.bears, c20 = (L20[Math.min(19, L20.length - 1)] || { c: 1 }).c || 1;
-  return Math.min(97.3, 98 * Math.min(1, Math.pow(Math.abs(s.c) / Math.abs(c20), 0.9)));
+  const L20 = s.side > 0 ? M.bulls : M.bears, m20 = obSortMetric(L20[Math.min(19, L20.length - 1)] || {}) || 1;
+  return Math.min(97.3, 98 * Math.min(1, Math.pow(obSortMetric(s) / m20, 0.9)));
 }
 function drawLadder(M, G, wrap) {
   const X0 = 584, Y0 = G.T0 - 12, W = 118, H = G.T1 - G.T0 + 24;

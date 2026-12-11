@@ -505,7 +505,9 @@ function startShow() {
   // ladder
   tw(2000, 600, f => { setClip(ladder, 584 + 118 * f); setClip(spine, 590 + 100 * f); }, x => 1 - Math.pow(1 - x, 3));
   // herd ghost impacts settle into the gate strip
-  at(2320, () => { const r = mulberry32(11); M.lanes.forEach((s, k) => { if (s.sel || r() > .35) return; FX.flashes.push({ x: 686, y: G.laneY(k), r: 5, rgb: s.side > 0 ? '30,158,110' : '194,58,82', t0: performance.now() + r() * 260, dur: 220, a: .55 }); }); });
+  // herd impacts: every mover outside the top 20 (±1% or more) lands on its ladder row, bigger moves first
+  // (this used to flash a random third of the herd)
+  at(2320, () => { const mv = M.lanes.map((s, k) => ({ s, k })).filter(o => !o.s.sel && Math.abs(o.s.c) >= 1); const mx = Math.max(1, ...mv.map(o => Math.abs(o.s.c))); mv.forEach(({ s, k }) => { FX.flashes.push({ x: 686, y: G.laneY(k), r: 5, rgb: s.side > 0 ? '30,158,110' : '194,58,82', t0: performance.now() + 260 * (1 - Math.abs(s.c) / mx), dur: 220, a: .55 }); }); });
   at(2550, () => { M.selected.forEach((s, i) => { const y = G.laneY(s.lane); FX.flashes.push({ x: 690, y, r: 7, rgb: s.event ? '255,176,32' : SC[s.side], t0: performance.now() + i * 4, dur: 160, a: 1 }); }); addIn('#nGate'); nodeFlare('nGate'); });
   // cones unroll from the gate, then the fibre front sweeps across the mosaic
   tw(2500, 420, f => { setClip(lens, 690 + 120 * f); setClip(spine, 690 + 120 * f); }, x => 1 - Math.pow(1 - x, 3));
@@ -638,11 +640,15 @@ function inspectorHTML(s) {
   // OI change, rupee flow and the flow signals come from the Tredye feed: when that feed is not from
   // today they are shown greyed with its date, never as if live. A modelled value is never a number.
   const stale = obFlowStaleDay();
+  // when the server rebuilt POC / CVD / buy % from today's tape, the flow and the signals are live;
+  // only OI change still comes from the stale feed
+  const flowLive = obMeta().flowSource === 'UPSTOX_TAPE';
   const st = v => (stale ? `<span class="stale">${v}</span>` : v);
+  const stF = v => (stale && !flowLive ? `<span class="stale">${v}</span>` : v);
   rows += `<div class="row"><span class="k">OI</span><span>${s.oiReal ? st(`${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}%`) : '—'} · ${s.bu}</span></div>`;
-  rows += `<div class="row"><span class="k">flow</span><span>${s.deltaReal ? st(`${sgnStr(s.delta)}₹${Math.abs(s.delta).toFixed(1)} Cr`) : '—'} · ${vwRel}</span></div>`;
-  if (typeof s.flowAgree === 'number') rows += `<div class="row"><span class="k">signals</span><span>${st(`${s.flowAgree}/${s.flowTotal || 5} ${s.flowSide || ''}${typeof s.strengthScore === 'number' ? ` · str ${Math.round(s.strengthScore)}` : ''}`)}</span></div>`;
-  if (stale) rows += `<div class="row src"><span>Order-flow feed last updated ${stale} · grey values are from then</span></div>`;
+  rows += `<div class="row"><span class="k">flow</span><span>${s.deltaReal ? stF(`${sgnStr(s.delta)}₹${Math.abs(s.delta).toFixed(1)} Cr`) : '—'} · ${vwRel}</span></div>`;
+  if (typeof s.flowAgree === 'number') rows += `<div class="row"><span class="k">signals</span><span>${stF(`${s.flowAgree}/${s.flowTotal || 5} ${s.flowSide || ''}${typeof s.strengthScore === 'number' ? ` · str ${Math.round(s.strengthScore)}` : ''}`)}</span></div>`;
+  if (stale) rows += `<div class="row src"><span>${flowLive ? `Flow from today's tape · OI from the feed of ${stale} (grey)` : `Order-flow feed last updated ${stale} · grey values are from then`}</span></div>`;
   if (s.f && (typeof s.f.bp === 'number' || typeof s.f.imb === 'number')) rows += `<div class="row"><span class="k">buy</span><span>${typeof s.f.bp === 'number' ? s.f.bp.toFixed(0) + '%' : '—'}${typeof s.f.imb === 'number' ? ` · book ${sgnStr(s.f.imb)}${Math.abs(s.f.imb).toFixed(0)}` : ''}</span></div>`;
   if (two) rows += `<div class="row"><span class="k">VWAP</span><span>${inr(s.vwapEnd)}</span></div>`;
   // order-block levels are real only for stocks with real candles from the server (the top 20 a
