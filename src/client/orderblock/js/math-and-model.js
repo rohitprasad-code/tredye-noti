@@ -480,7 +480,8 @@ function buildModel(D) {
   const bulls = lanes.filter(s => s.side > 0);
   const bears = lanes.filter(s => s.side < 0).reverse(); // strongest (lowest p) first
   bulls.forEach((s, i) => s.rank = i + 1);
-  let br = 0; bears.forEach(s => { s.event = Math.abs(s.c) > 10; if (s.event) s.rank = 0; else s.rank = ++br; });
+  // one threshold both ways: a move of 10% or more (−10.00% is an event, +10.00% a surge)
+  let br = 0; bears.forEach(s => { s.event = Math.abs(s.c) >= 10; if (s.event) s.rank = 0; else s.rank = ++br; });
   // +10% up-moves are flagged "surge" (drawn in cyan) but stay ordinary bulls and picks;
   // −10% down-moves stay "event" names (amber, EVENT RISK · NO TRADE)
   bulls.forEach(s => { s.event = false; s.surge = s.c >= 10; });

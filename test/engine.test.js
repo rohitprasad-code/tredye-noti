@@ -706,6 +706,18 @@ test('orderblock.html handles 0-bull sectors, pure BULL/BEAR side filters, and B
     ],
   };
 
+  // 0) one 10% threshold both ways: exactly −10.00% is an event (no trade), exactly +10.00% a surge (still a pick)
+  const mk = (s, g, c, p) => ({ s, n: s, sec: g === 'bull' ? 'CAP GOODS' : 'POWER', g, c, cp: c, p, o: 100, l: 100 * (1 + c / 100), top: true, fo: true, w: 1, bu: g === 'bull' ? 'LONG BUILDUP' : 'SHORT BUILDUP', setupScore: 50, flowAgree: 3 });
+  const mEdge = buildModel({
+    ...baseSnap,
+    stocks: [...baseSnap.stocks, mk('EDGEUP', 'bull', 10, 0.995), mk('NEARUP', 'bull', 9.99, 0.993), mk('NEARDN', 'bear', -9.99, 0.006), mk('EDGEDN', 'bear', -10, 0.004)],
+  });
+  assert.equal(mEdge.bySym.EDGEDN.event, true);
+  assert.equal(mEdge.bySym.NEARDN.event, false);
+  assert.equal(mEdge.bySym.EDGEUP.surge, true);
+  assert.equal(mEdge.bySym.EDGEUP.event, false);
+  assert.equal(mEdge.bySym.NEARUP.surge, false);
+
   // 1) 0-bull sector must render bear tickets without M.buyPicks[0] TypeError + normalize BUILDUP & OI sign
   const zeroBullSnap = {
     ...baseSnap,
