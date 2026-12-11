@@ -604,18 +604,38 @@ function hideInspector() {
   if (window.gsap && typeof gsap.killTweensOf === 'function') gsap.killTweensOf(i);
   if (i.style) i.style.opacity = '';
 }
+// the Tredye order-flow feed's date ("10 Nov") when it is not today, else null
+function obFlowStaleDay() {
+  const a = obMeta().flowAsof;
+  if (!a) return null;
+  const day = ms => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10);
+  if (day(a) === day(Date.now())) return null;
+  const d = new Date(a + 5.5 * 3600e3);
+  return `${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}`;
+}
 function inspectorHTML(s) {
   const L = s.L; const rank = s.event ? '⊘ event' : `#${s.rank}/${s.side > 0 ? M.nBull : M.nBear}${s.side < 0 ? ' ex-⊘' : ''}`;
   const hi = s.event ? '255,106,77' : SCHI[s.side];
-  const two = !!(L && !s.event);   // the wide chart popup: VWAP price and the ratio get cells of their own so every cell fits its half
+  const two = !!(L && !s.event && s.x);   // the wide chart popup (real candles only): VWAP price and the ratio get cells of their own so every cell fits its half
   const vwRel = (s.l >= s.vwapEnd ? '▲ above' : '▼ below') + ' VWAP' + (two ? '' : ' ' + inr(s.vwapEnd));
   let rows = `<div class="row px"><span class="lp">₹${inr(s.l)}</span><span style="color:rgb(${hi})">${pctStr(s.c)} · ${ptsStr(s.pts)}</span></div>`;
   rows += `<div class="g2"><div class="row"><span class="k">rank</span><span>p${(s.p * 100).toFixed(1)} · ${rank}</span></div>`;
   if (L) rows += `<div class="row"><span class="k">conv</span><span>${s.conv} <span class="pp">${s.pips.map(x => x ? '●' : '○').join('')}</span></span></div>`;
-  rows += `<div class="row"><span class="k">OI</span><span>${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}% · ${s.bu}</span></div>`;
-  rows += `<div class="row"><span class="k">Δ</span><span>${lakh(s.delta)} · ${vwRel}</span></div>`;
+  // OI change, rupee flow and the flow signals come from the Tredye feed: when that feed is not from
+  // today they are shown greyed with its date, never as if live. A modelled value is never a number.
+  const stale = obFlowStaleDay();
+  const st = v => (stale ? `<span class="stale">${v}</span>` : v);
+  rows += `<div class="row"><span class="k">OI</span><span>${s.oiReal ? st(`${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}%`) : '—'} · ${s.bu}</span></div>`;
+  rows += `<div class="row"><span class="k">flow</span><span>${s.deltaReal ? st(`${sgnStr(s.delta)}₹${Math.abs(s.delta).toFixed(1)} Cr`) : '—'} · ${vwRel}</span></div>`;
+  if (typeof s.flowAgree === 'number') rows += `<div class="row"><span class="k">signals</span><span>${st(`${s.flowAgree}/${s.flowTotal || 5} ${s.flowSide || ''}${typeof s.strengthScore === 'number' ? ` · str ${Math.round(s.strengthScore)}` : ''}`)}</span></div>`;
+  if (stale) rows += `<div class="row src"><span>Order-flow feed last updated ${stale} · grey values are from then</span></div>`;
+  if (s.f && (typeof s.f.bp === 'number' || typeof s.f.imb === 'number')) rows += `<div class="row"><span class="k">buy</span><span>${typeof s.f.bp === 'number' ? s.f.bp.toFixed(0) + '%' : '—'}${typeof s.f.imb === 'number' ? ` · book ${sgnStr(s.f.imb)}${Math.abs(s.f.imb).toFixed(0)}` : ''}</span></div>`;
   if (two) rows += `<div class="row"><span class="k">VWAP</span><span>${inr(s.vwapEnd)}</span></div>`;
-  if (L) {
+  // order-block levels are real only for stocks with real candles from the server (the top 20 a
+  // side); for the rest the page would have to invent them, so it says so instead
+  if (L && !s.event && !s.x) {
+    rows += `<div class="row note full"><span class="k">levels</span><span style="color:var(--ink-3)">order-block levels only for the top 20 per side</span></div>`;
+  } else if (L) {
     rows += `<div class="row"><span class="k">OB</span><span>${inr(L.obLo)}–${inr(L.obHi)}</span></div>`;
     rows += `<div class="row"><span class="k">Z/${obLv('SL', s.side)}</span><span>${inr(L.E)} · <span style="color:var(--amber)">${inr(L.SL)}</span></span></div>`;
     rows += `<div class="row"><span class="k">${obLv('T1', s.side)}/${obLv('T2', s.side)}</span><span><span style="color:rgb(${SCHI[s.side]})">${inr(L.T1)} · ${inr(L.T2)}</span>${two ? '' : ' · 1:' + L.rr.toFixed(1)}</span></div>`;
@@ -631,6 +651,7 @@ function inspectorHTML(s) {
     rows += `<div class="row"><span class="k">gate</span><span style="color:var(--ink-3)">below cut · no signal</span></div>`;
   } else rows += `<div class="row"><span class="k">status</span><span style="color:var(--amber)">EVENT RISK · NO TRADE</span></div>`;
   rows += '</div>';
+  rows += `<div class="row src"><span>${s.pctReal ? 'Path: real 3-min candles' : 'Path: modelled (no candles yet)'}</span></div>`;
   return `<div class="h"><div class="mg" style="background:linear-gradient(135deg,${s.event ? '#6b4a10' : sideCol(s.side, 'Deep')},#0A0F17)">${monogram(s)}</div><div><div class="t">${s.s}</div><div class="n">${s.n} · ${s.sec}</div></div></div>${rows}`;
 }
 function inspectorSpark(parent, s, w, scale, h = 24, cls = '') {
@@ -648,8 +669,10 @@ function showInspector(s, e) {
   if (i.dataset) i.dataset.side = s.event ? 'event' : (s.side > 0 ? 'bull' : 'bear');
   i.innerHTML = inspectorHTML(s);
   inspectorSpark(i, s, Math.round(92 * S.tx), S.s * S.dpr, Math.round(18 * S.tx), 'spk');
-  i.classList.toggle('wide', !!(s.L && !s.event));   // a popup with a full-day chart gets the room for it
-  obInspectorChart(i, s, Math.round(376 * S.tx), Math.round(238 * S.tx), S.tx, S.s * S.dpr, false);   // 238: 150 + the room the two-to-a-line stats freed, then +30% (user request)
+  // the full-day chart only where the candles and levels are real (the server's top 20 a side)
+  const realChart = !!(s.L && !s.event && s.x && s.x.k);
+  i.classList.toggle('wide', realChart);   // a popup with a full-day chart gets the room for it
+  if (realChart) obInspectorChart(i, s, Math.round(376 * S.tx), Math.round(238 * S.tx), S.tx, S.s * S.dpr, false);   // 238: 150 + the room the two-to-a-line stats freed, then +30% (user request)
   obLockNote(i);   // a locked preview: Access Locked on the chart, the Unlock line under it (terminal_locked.js)
   i._sym = s.s; i._cand = null; i._fixed = null;
   i._boxW = i.offsetWidth || (i.classList.contains('wide') ? 420 : 330);
@@ -681,9 +704,43 @@ function spineSamples() {
   for (let i = 1; i < src.length; i++) { const [x0, y0] = src[i - 1], [x1, y1] = src[i]; const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 8)); for (let k = 0; k < n; k++) pts.push([x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n]); }
   SPINE_PTS.G = G; SPINE_PTS.pts = pts; return pts;
 }
+/* ---- tile row readout: the exact numbers behind the ladder row under the pointer ---- */
+function obQty(v) {
+  const a = Math.abs(v);
+  if (a >= 1e7) return (a / 1e7).toFixed(2) + ' Cr';
+  if (a >= 1e5) return (a / 1e5).toFixed(2) + ' L';
+  if (a >= 1e3) return (a / 1e3).toFixed(1) + ' K';
+  return a.toFixed(0);
+}
+function obTileRowInfo(e) {
+  const i = $('#inspector'); if (!i || !i.classList.contains('on')) return;
+  let box = i.querySelector('.rowinfo');
+  const tileEl = e && e.target && e.target.closest ? e.target.closest('#stage .tile') : null;
+  const T = tileEl && G && G.tiles ? G.tiles.find(t => t.el === tileEl) : null;
+  const D = T && T.rd;
+  const drop = () => { if (box) { box.remove(); i._boxH = i.offsetHeight || i._boxH; } };
+  if (!D || !D.real || D.noData) return drop();
+  const r = tileEl.getBoundingClientRect(); if (!r.height) return drop();
+  const y = (e.clientY - r.top) * (T.h / r.height);
+  const k = Math.floor((y - D.R[0].y + (D.pitch - D.bar) / 2) / D.pitch);
+  if (k < 0 || k >= D.rows) return drop();
+  const row = D.R[k];
+  const tags = [row.poc ? 'POC' : '', row.inVA ? 'value area' : '', row.inOB ? 'OB zone' : ''].filter(Boolean).join(' · ');
+  let html = `<div class="row"><span class="k">row</span><span>₹${inr(row.pA)}–${inr(row.pB)}${tags ? ' · ' + tags : ''}</span></div>`;
+  html += `<div class="row"><span class="k">volume</span><span>${row.vol > 0 ? `${obQty(row.vol)} · ${row.dens.toFixed(1)}× avg` : 'none traded'}</span></div>`;
+  const known = (row.agB || 0) + (row.agS || 0);
+  if (known > 0) {
+    const bpc = 100 * row.agB / known;
+    html += `<div class="row"><span class="k">buy/sell</span><span><span style="color:rgb(${SC[1]})">${obQty(row.agB)}</span> / <span style="color:rgb(${SC[-1]})">${obQty(row.agS)}</span> · ${bpc.toFixed(0)}% buy · Δ ${row.agB >= row.agS ? '+' : '−'}${obQty(row.agB - row.agS)}</span></div>`;
+    html += `<div class="row"><span class="k">covered</span><span>${Math.min(100, 100 * known / (row.vol || known)).toFixed(0)}% of this row's volume has a side</span></div>`;
+  } else html += `<div class="row"><span class="k">buy/sell</span><span style="color:var(--ink-3)">no live split for this row</span></div>`;
+  if (!box) { box = document.createElement('div'); box.className = 'rowinfo'; i.appendChild(box); }
+  if (box._k !== `${T.s.s}:${k}`) { box.innerHTML = html; box._k = `${T.s.s}:${k}`; i._boxH = i.offsetHeight || i._boxH; }
+}
 function placeInspector(e) {
   const i = $('#inspector');
   if (!i || !e || !i.classList.contains('on')) return;
+  obTileRowInfo(e);
   const [x, y] = toStage(e);
   const W = i._boxW || i.offsetWidth || (i.classList.contains('wide') ? 420 : 330);
   const H = i._boxH || i.offsetHeight || 280;

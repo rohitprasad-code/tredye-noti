@@ -47,12 +47,14 @@ function tileRowsReal(s, w, h, headPx, rows, pitch, bar, off) {
     const len = full * clamp(dens / VP_DMAX, 0, 1);
     // buy / sell split: the share of this row's candle volume the live feed classified, split by side.
     // The rest of the bar (volume before the feed started, or unclassified) stays neutral.
-    let gLen = 0, rLen = 0;
+    let gLen = 0, rLen = 0, agB = null, agS = null;
     if (s.ag && vRow > 0 && len > 0) {
       const a = obAggrIn(s.ag, pA, pB), known = a.b + a.s;
+      agB = a.b; agS = a.s;
       if (known > 0) { const cov = Math.min(1, known / vRow); gLen = len * cov * a.b / known; rLen = len * cov * a.s / known; }
     }
     R.push({
+      pA, pB, vol: vRow, agB, agS,   // the row's real numbers, for the hover readout
       dens, len, gLen, rLen, cap: dens > VP_DMAX,
       inVA: !!vp && mid >= vp.val && mid <= vp.vah,
       inOB: obR0 >= 0 && k >= obR0 && k <= obR1,
@@ -507,6 +509,7 @@ function computeStockOhlc(s, needArrays) {
   }
   s.dayH = dayH; s.dayL = dayL;
   s.vwapEnd = pv / (vv || 1); s.volTot = vv;
+  if (s.f && s.f.vw > 0) s.vwapEnd = s.f.vw;   // the feed's real session VWAP beats one computed from a modelled path
   if (s.x && typeof obRealTape === 'function') obRealTape(s);
   s.vwapHold = s.side > 0 ? s.l > s.vwapEnd : s.l < s.vwapEnd;
 }

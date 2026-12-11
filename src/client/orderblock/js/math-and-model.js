@@ -376,6 +376,34 @@ function obAggrIn(ag, pa, pb) {
   }
   return { b, s };
 }
+/* ---- real lane path (every stock): server `q` = { iv, t0, o, c[] } in basis points from the previous close ----
+   The model's time axis runs t = 0..NT over the session so far (09:15 → now), so minute m = t · el / NT.
+   Points: the first candle's open at its start, then each close at its candle's end; linear in between.
+   The last point is pinned to the stock's current % so the lane ends exactly where the label says. */
+function obRealPct(s) {
+  const q = s.q;
+  if (!q || !Array.isArray(q.c) || q.c.length < 2) return null;
+  // a path must start at the open: one that starts mid-session (no backfill yet, ticks only) would
+  // have to be drawn flat for the missing time, which is not the real path either
+  if ((q.t0 || 555) > 555) return null;
+  const iv = q.iv || 3, start = (q.t0 || 555) - 555;
+  const tm = [start], v = [(q.o ?? q.c[0]) / 100];
+  for (let i = 0; i < q.c.length; i++) { tm.push(start + iv * (i + 1)); v.push(q.c[i] / 100); }
+  const el = obEl(), pct = new Float64Array(NT + 1);
+  let j = 0;
+  for (let t = 0; t <= NT; t++) {
+    const m = t * el / NT;
+    while (j < tm.length - 2 && tm[j + 1] < m) j++;
+    if (m <= tm[0]) pct[t] = v[0];
+    else if (m >= tm[tm.length - 1]) pct[t] = v[v.length - 1];
+    else { const f = (m - tm[j]) / (tm[j + 1] - tm[j] || 1); pct[t] = v[j] + (v[j + 1] - v[j]) * clamp(f, 0, 1); }
+  }
+  // ease the last ~3 minutes onto the live %, so the lane's end matches the printed change
+  const tail = Math.max(1, Math.round(3 * NT / Math.max(el, 1))), d = s.c - pct[NT];
+  for (let k = 0; k <= tail; k++) { const t = NT - tail + k; if (t >= 0) pct[t] += d * (k / tail); }
+  pct[NT] = s.c;
+  return pct;
+}
 // a pick's sparkline from its real candles (open → each close, over the session so far)
 function obRealPath(s) {
   const k = s.x.k, c = k.c, n = c.length, sc = obEl() / NT / (k.iv || 5), P = new Float64Array(NT + 1);
@@ -561,6 +589,10 @@ function buildModel(D) {
     if (M.neckOk >= 0.95) break;
     damp *= 0.85;
   }
+  // real paths replace the modelled ones wherever the feed has candles (prices, VWAP and the lanes follow)
+  let nReal = 0;
+  stocks.forEach(s => { const r = obRealPct(s); if (r) { s.pctReal = r; s.pct = Float64Array.from(r); nReal++; } });
+  M.realLanes = nReal;
 
   /* ---- price paths ---- */
   stocks.forEach(s => {
@@ -689,9 +721,16 @@ function buildModel(D) {
     if (!s.bu) { if (s.side > 0) s.bu = rb < .70 ? 'LONG BUILD-UP' : 'SHORT COVERING'; else s.bu = rb < .70 ? 'SHORT BUILD-UP' : 'LONG UNWINDING'; }
     const mag = 3 + 11 * Math.min(1, Math.abs(s.c) / 3.5) + 4 * (r() - .5);
     s._oiMag = mag;
-    s.delta = Math.sign(s.c) * s.w * 12000 * (0.5 + Math.abs(s.c));
+    // Δ: the feed's real rupee order flow (crore) when present; the modelled value only as a fallback
+    s.deltaReal = typeof s.flowCr === 'number';
+    s.delta = s.deltaReal ? s.flowCr : Math.sign(s.c) * s.w * 12000 * (0.5 + Math.abs(s.c));
   });
-  const setOI = s => { s.oi = (s.bu === 'LONG BUILD-UP' || s.bu === 'SHORT BUILD-UP' || s.bu === 'LONG BUILDUP' || s.bu === 'SHORT BUILDUP') ? s._oiMag : -s._oiMag; };
+  const setOI = s => {
+    // real OI change when the feed has it; otherwise the modelled magnitude, flagged so the readout can say so
+    if (s.f && typeof s.f.oi === 'number') { s.oi = s.f.oi; s.oiReal = true; return; }
+    s.oiReal = false;
+    s.oi = (s.bu === 'LONG BUILD-UP' || s.bu === 'SHORT BUILD-UP' || s.bu === 'LONG BUILDUP' || s.bu === 'SHORT BUILDUP') ? s._oiMag : -s._oiMag;
+  };
   stocks.forEach(setOI);
 
   /* ---- picks (rule: top-3 by rank, no events, max 2 per sector) ---- */
@@ -737,7 +776,11 @@ function buildModel(D) {
     return { c1, c2, c3, c4 };
   };
   M.mos = { bull: colsFor(bulls, M.buyPicks, true), bear: colsFor(bears, M.sellPicks, false) };
-  stocks.forEach(s => { if (!s.pctPlume) s.pctPlume = s.pct; });
+  // the picks' paths were sculpted above for the funnel story; a real path always wins on the lane
+  stocks.forEach(s => {
+    if (s.pctReal) { s.pct = Float64Array.from(s.pctReal); s.pctPlume = Float64Array.from(s.pctReal); }
+    else if (!s.pctPlume) s.pctPlume = s.pct;
+  });
   stocks.forEach(s => { if (s.x && s.x.k) obRealPath(s); });
   M.selected = stocks.filter(s => s.sel);
   return M;

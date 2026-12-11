@@ -61,7 +61,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/engine.test.js` + `test/fixes.test.js` + `test/ob-backtest.test.js` + `test/orderblock-rules.test.js`, 49 tests) |
+| `npm test` | Run the test suite (`test/engine.test.js` + `test/fixes.test.js` + `test/ob-backtest.test.js` + `test/orderblock-rules.test.js` + `test/live-path.test.js`, 51 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on Upstox 3-minute history (`--days 90`, `--offline`); see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run next:dev` | Run the standalone Next.js App Router UI shell (`src/app/`) on port `3000` |
 | `npm run build` | Build the Next.js App Router frontend (`next build`) |
@@ -160,6 +160,14 @@ Each tile in the funnel (top 20 contenders per side) is a **volume-at-price ladd
 | **`NO VOLUME DATA`** | No candles were available for that stock. |
 
 **How to read it:** at a bullish Order Block, mostly **green** rows mean buyers defended the zone; mostly **red** means sellers were hitting it; mostly **grey** means there is not enough classified volume to judge. Hover a tile to see when the split started and what share of the day's volume is classified.
+
+**Hover a ladder row** for its exact numbers: price band, POC / value area / OB tags, volume and × average, aggressive buy / sell, buy %, Δ, and how much of the row's volume has a known side.
+
+### Funnel lanes and the hover card
+
+- **Every lane is the stock's real session path** — today's 3-minute candles built from live Upstox ticks, backfilled from Upstox's intraday candles once a day (`src/engine/live-path.js`). A lane is modelled only when a stock has no candles yet, and the hover card then says `Path: modelled`.
+- The same live candles feed order-block detection, ATR and outcome tracking.
+- **Hover card honesty:** OI change, rupee flow and flow signals come from the Tredye feed; when that feed is not from today they are greyed with its last-update date. Order-block levels and the full-day chart appear only for the top 20 per side, whose candles are real.
 
 **Buy / sell split limits** (`src/engine/aggressor.js`):
 - It needs the live Upstox WebSocket feed and covers only the time **since the feed connected** — start at 11:00 and 09:15–11:00 stays grey.

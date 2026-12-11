@@ -424,6 +424,14 @@ class UpstoxClient {
   }
 
   async apiRequest(endpointPath) {
+    // After an HTTP 429 every caller backs off until the window passes, instead of each retrying
+    // (and each candle fallback adding more requests) and keeping the account rate-limited.
+    if (this.rateLimitedUntil && Date.now() < this.rateLimitedUntil) {
+      const err = new Error(`Upstox rate limit: backing off until ${new Date(this.rateLimitedUntil).toISOString()}`);
+      err.status = 429;
+      err.backoff = true;
+      throw err;
+    }
     if (!this.accessToken) {
       const err = new Error(
         'Upstox access token is missing. Paste a 1-Year Analytics Token or log in with Upstox.'
@@ -467,6 +475,10 @@ class UpstoxClient {
       const err = new Error(this._extractErrorMessage(json, `Upstox API HTTP ${res.status}`));
       err.status = res.status;
       this.lastError = err.message;
+      if (res.status === 429) {
+        const retryAfter = Number(res.headers?.get?.('retry-after'));
+        this.rateLimitedUntil = Date.now() + (retryAfter > 0 ? retryAfter * 1000 : 60000);
+      }
       throw err;
     }
 

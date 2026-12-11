@@ -417,6 +417,22 @@ body.fx-paused .ob-motion-btn {
   padding-top: 6px;
   border-top: 1px dashed rgba(255, 255, 255, 0.08);
 }
+/* data-source line: says whether the lane path is real or modelled */
+#inspector .row.src {
+  font-family: var(--f-ui);
+  font-size: 9px;
+  color: #6E809B;
+  letter-spacing: 0.04em;
+}
+#inspector .stale { opacity: 0.45; text-decoration: line-through dotted rgba(154, 168, 189, 0.6); }
+/* the hovered tile row's exact numbers */
+#inspector .rowinfo {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+}
+:root[data-theme=light] #inspector .rowinfo { border-top-color: rgba(15, 23, 42, 0.12); }
+:root[data-theme=light] #inspector .row.src { color: #64748B; }
 #inspector .row.px .lp {
   color: #EEF3FA;
   font-weight: 700;

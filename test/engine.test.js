@@ -1594,10 +1594,10 @@ test('orderblock.html skips redundant rerenders, defers non-selected OHLC arrays
   assert.equal(m1.bySym.HDFCBANK.O, undefined);
   assert.ok(m1.bySym.HDFCBANK.vwapEnd > 0 && m1.bySym.HDFCBANK.volTot > 0, 'scalar metrics still computed accurately');
 
-  // Hovering a non-selected stock lazily computes OHLC arrays cleanly without throwing
+  // Hovering a non-selected stock (no real candles) shows the card without a modelled chart, so no
+  // OHLC arrays are built for it
   assert.doesNotThrow(() => api.showInspector(m1.bySym.HDFCBANK, { clientX: 600, clientY: 300 }));
-  assert.equal(m1.bySym.HDFCBANK._hasOhlc, true);
-  assert.ok(ArrayBuffer.isView(m1.bySym.HDFCBANK.vwap));
+  assert.equal(m1.bySym.HDFCBANK._hasOhlc, false);
 
   // Verify inspector uses compositor x/y transforms rather than animating left/top
   const firstSet = gsapCalls.find(c => c.kind === 'set');
@@ -2064,7 +2064,7 @@ test('NSE market status countdown and Settings Play/Pause FX controls work accur
   // Main screen HTML/component no longer render obMotionBtn; market pill shares 7px curve with live timer
   const obHtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'public', 'orderblock.html'), 'utf8');
   const obTopBarJsx = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'OrderBlockTopBar.jsx'), 'utf8');
-  const shellCss = fs.readFileSync(path.join(__dirname, '..', 'src', 'client', 'orderblock', 'css', '03-shell-ui.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(__dirname, '..', 'src', 'client', 'orderblock', 'css', 'shell-ui.css'), 'utf8');
   assert.equal(obHtml.includes('id="obMotionBtn"'), false);
   assert.equal(obTopBarJsx.includes('id="obMotionBtn"'), false);
   assert.match(shellCss, /\.ob-market-pill\s*\{[^}]*border-radius:\s*7px;/);

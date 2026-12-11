@@ -1,0 +1,74 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { LivePathTracker } = require('../src/engine/live-path');
+const { compactIntradayPath } = require('../src/engine/intraday-path');
+
+const at = hhmm => Date.parse(`2026-12-11T${hhmm}:00+05:30`);
+
+test('live path: ticks build 3-minute candles by session slot; backfill merges without duplicating', () => {
+  const t = new LivePathTracker({ intervalMin: 3 });
+  t.tick('X', 100, at('09:15'));
+  t.tick('X', 101, at('09:16'));
+  t.tick('X', 99.5, at('09:17'));
+  t.tick('X', 100.5, at('09:18'));                 // next slot
+  t.tick('X', 100, at('08:59'));                   // pre-open: ignored
+  let c = t.candles('X', at('09:20'));
+  assert.equal(c.length, 2);
+  assert.deepEqual(c[0].slice(1, 5), [100, 101, 99.5, 99.5]);
+  assert.equal(c[1][4], 100.5);
+  assert.equal(c[0][0], at('09:15') / 1000);
+  assert.equal(c[1][0], at('09:18') / 1000);
+
+  // backfill (Upstox objects): fills earlier slots, keeps the live close of a slot already ticking
+  t.seed('X', [
+    { ts: at('09:15'), o: 99.8, h: 102, l: 99.4, c: 100.9, v: 500 },
+    { ts: at('09:18'), o: 100.4, h: 100.7, l: 100.3, c: 100.6, v: 300 },
+    { ts: Date.parse('2026-12-10T09:15:00+05:30'), o: 1, h: 1, l: 1, c: 1, v: 1 }, // yesterday: ignored
+  ], at('09:20'));
+  c = t.candles('X', at('09:20'));
+  assert.equal(c.length, 2);
+  assert.deepEqual(c[0].slice(1, 5), [99.8, 102, 99.4, 99.5]);   // live close kept, range widened
+  assert.ok(t.isSeeded('X', at('09:20')));
+
+  // a new day starts empty
+  assert.deepEqual(t.candles('X', Date.parse('2026-12-12T09:20:00+05:30')), []);
+});
+
+test('live path: one 1-minute tape gives consistent 3- and 5-minute candles, volume from vtt, and survives a restart', () => {
+  const t = new LivePathTracker();               // 1-minute by default
+  const px = [100, 101, 102, 101.5, 103, 102.5, 104, 103, 105, 104.5];
+  px.forEach((p, i) => t.tick('Y', p, at('09:15') + i * 60000 + 5000, 1000 + 100 * i));
+  const m1 = t.candles('Y', at('09:30'));
+  assert.equal(m1.length, 10);
+  assert.equal(m1[1][5], 100);                   // vtt 1000 → 1100: 100 traded in the 09:16 bar
+  const m3 = t.candles('Y', at('09:30'), 3);
+  assert.deepEqual(m3.map(c => c[4]), [102, 102.5, 105, 104.5]);        // closes of 09:15/18/21/24
+  assert.deepEqual(m3[0].slice(1, 4), [100, 102, 100]);                 // o / h / l over 3 bars
+  const m5 = t.candles('Y', at('09:30'), 5);
+  assert.deepEqual(m5.map(c => c[4]), [103, 104.5]);
+  assert.equal(m5[1][0], at('09:20') / 1000);
+  // the last 5-minute close equals the last 3-minute close: chart and lane end at the same price
+  assert.equal(m5[m5.length - 1][4], m3[m3.length - 1][4]);
+
+  t.seed('Y', [], at('09:30'));                  // empty-but-successful backfill still counts
+  const saved = JSON.parse(JSON.stringify(t.toJSON(at('09:30'))));
+  const r = new LivePathTracker();
+  assert.equal(r.restore(saved, at('09:31')), 1);
+  assert.deepEqual(r.candles('Y', at('09:31'), 3), m3);
+  assert.ok(r.isSeeded('Y', at('09:31')));
+  assert.equal(new LivePathTracker().restore(saved, Date.parse('2026-12-12T10:00:00+05:30')), 0); // not today
+});
+
+test('intraday path: basis points from the previous close; another day is never today', () => {
+  const tuples = [
+    [at('09:15') / 1000, 101, 102, 100.5, 101.5, 10],
+    [at('09:18') / 1000, 101.5, 103, 101, 102, 10],
+  ];
+  const p = compactIntradayPath(tuples, 100, 3, { day: '2026-12-11' });
+  assert.deepEqual(p, { iv: 3, t0: 555, o: 100, c: [150, 200] });
+  assert.equal(compactIntradayPath(tuples, 100, 3, { day: '2026-12-12' }), null);   // stale session
+  assert.equal(compactIntradayPath([], 100), null);
+  assert.equal(compactIntradayPath(tuples, 0), null);
+});

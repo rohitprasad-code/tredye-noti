@@ -15,3 +15,4 @@ scripts/*.plist
 .DS_Store
 
 data/backtest-cache/
+data/live-candles/
