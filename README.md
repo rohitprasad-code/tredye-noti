@@ -103,10 +103,23 @@ npm start
 
 ## Optional: macOS Background Service (`launchd`)
 
-If you want to run the terminal continuously on macOS:
-1. Copy `scripts/com.tredye.alerts.plist.example` to `scripts/com.tredye.alerts.plist` (or `~/Library/LaunchAgents/com.tredye.alerts.plist`).
-2. Replace `/usr/local/bin/node` and `/path/to/tredye-noti` with your local paths.
-3. Load it with `launchctl load ~/Library/LaunchAgents/com.tredye.alerts.plist`.
+Run the terminal continuously: it starts at login and launchd restarts it within seconds if it crashes or is killed (at most once every 15 s, so a crash loop cannot spin).
+
+1. Copy `scripts/com.tredye.alerts.plist.example` to `~/Library/LaunchAgents/com.tredye.alerts.plist`.
+2. Replace `/path/to/tredye-noti` with your checkout's path (and the node path if `command -v node` differs).
+3. Stop any server you started by hand (port 4600 must be free), then load it:
+   ```bash
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tredye.alerts.plist
+   ```
+
+| Task | Command |
+| :--- | :--- |
+| Status (state, pid, restarts) | `launchctl print gui/$(id -u)/com.tredye.alerts` |
+| Restart (e.g. to load new server code) | `launchctl kickstart -k gui/$(id -u)/com.tredye.alerts` |
+| Stop and unload | `launchctl bootout gui/$(id -u)/com.tredye.alerts` |
+| Logs | `tail -f data/service.out.log data/service.err.log` |
+
+Today's live candles are saved in `data/live-candles/`, so a restart picks up where it left off without re-fetching the day from Upstox.
 
 ---
 
