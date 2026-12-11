@@ -781,6 +781,15 @@ function buildModel(D) {
     if (s.pctReal) { s.pct = Float64Array.from(s.pctReal); s.pctPlume = Float64Array.from(s.pctReal); }
     else if (!s.pctPlume) s.pctPlume = s.pct;
   });
+  // the funnel's order-block box and the thread's "breakout" brightening sit at the real block's
+  // candle (server tape: k.b = the block candle's index in 5-minute bars from 09:15), not at the
+  // model's breakout time
+  stocks.forEach(s => {
+    const k = s.pctReal && s.x && s.x.k; const b = k ? Number(k.b) : -1;
+    if (!(b >= 0)) return;
+    const u = clamp(((b + 1) * (k.iv || 5)) / Math.max(1, obEl()), 0.02, 1);
+    s.ubPlume = u; s.ubPlumeEnd = Math.min(1, u + 0.08);
+  });
   stocks.forEach(s => { if (s.x && s.x.k) obRealPath(s); });
   M.selected = stocks.filter(s => s.sel);
   return M;

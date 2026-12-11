@@ -40,16 +40,19 @@ function bezPts(b, n) { const o = []; for (let i = 0; i <= n; i++) o.push(bez(b,
 function threadPts(s, fromC) {
   const cw = 524 / 125; const pts = []; if (fromC <= 0) pts.push([66, G.yT]);
   const raw = []; for (let c = 0; c < 125; c++) raw.push(G.Q(s.pctPlume[3 * c + 3]));
-  // the horn warp puts near-zero names at Q(c) while their ladder lane is rank-based: glide into the lane
-  // over the last K columns so the lit chain never jumps vertically at NOW
-  const yL = G.laneY(s.lane), dy = yL - G.Q(s.c), K = 14;
+  // the lane is drawn exactly as it traded up to NOW (x = 590); only after NOW does the lit chain step
+  // across to the stock's rank row in the ladder. (It used to bend the last ~11% of the path toward
+  // that row, which on the % scale turned real data into a fake plunge.)
+  const yL = G.laneY(s.lane);
   for (let c = Math.max(0, fromC); c < 125; c++) {
     const a = raw[Math.max(0, c - 1)], b = raw[Math.min(124, c + 1)];
-    let y = c === 124 ? G.Q(s.c) : (a + 2 * raw[c] + b) / 4;
-    if (dy) y += dy * smoothstep(124 - K, 124, c);
+    const y = c === 124 ? G.Q(s.c) : (a + 2 * raw[c] + b) / 4;
     pts.push([66 + (c + 1) * cw, y]);
   }
-  pts.push([590, yL]);
+  // hand-off after NOW: a smooth S over 40 px into the rank row, so it reads as a connector and
+  // never as a price move at NOW
+  const yE = G.Q(s.c);
+  for (let i = 1; i <= 12; i++) { const u = i / 12; pts.push([590 + 40 * u, yE + (yL - yE) * u * u * (3 - 2 * u)]); }
   return pts;
 }
 function chainFor(s) {
@@ -995,6 +998,19 @@ function obBrushHit(e, refHover) {
   const chip = e.target && e.target.closest ? e.target.closest('#chips .chip') : null;
   if (chip) return { kind: 'sector', sec: chip.dataset.sec };
   const [x, y] = toStage(e);
+  // over the plume (09:15 → now) the lanes sit at their % on the price-like scale, not in rank rows:
+  // pick the lane drawn nearest the pointer at this time, within a few px
+  if (x >= 66 && x <= 590 && y >= G.T0 - 4 && y <= G.T1 + 4 && M.lanes && M.lanes.length && G._pctScale) {
+    const c = clamp(Math.floor((x - 66) / (524 / 125)), 0, 124);
+    let best = null, bd = 7;
+    for (const s of M.lanes) {
+      const p = s.pctPlume; if (!p) continue;
+      const d = Math.abs(G.Q(p[3 * c + 3]) - y);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best ? { kind: 'stock', sym: best.s } : null;
+  }
+  // the comb to the right of NOW is still one row per stock in rank order
   if (x >= 66 && x <= 696 && y >= G.T0 && y < G.T1 && M.lanes && M.lanes.length) {
     const lane = clamp(Math.floor((y - G.T0) / G.P), 0, M.lanes.length - 1);
     const s = M.lanes[lane];

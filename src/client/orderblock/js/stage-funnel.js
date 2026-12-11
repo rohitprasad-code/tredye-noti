@@ -84,23 +84,47 @@ function glowSprite(rgb, r) {
   x.fillStyle = g; x.fillRect(0, 0, d, d); return c;
 }
 
-/* ================= warp axis: rank-quantile Q + asinh horn near zero =================
-   layout() builds Q as a pure rank-quantile map; the real data has no names between −0.31 and +0.21,
-   so the whole opening hour collapses onto the spine. We keep Q(knot) for every |v| beyond the horn and
-   soft-max it with k·asinh(v/0.15) near zero, so ±0.1–0.3% moves fan out as a visible horn.
-   Idempotent: every zone-A entry point calls it, whoever builds G. */
-function warpQ(G) {
-  if (!G || G._horn) return G;
-  const Qr = G.Q, yT = G.yT, k = 6 * G.P, s0 = 0.15, r0 = 6;
-  const smax = (a, b, r) => { if (r <= 0) return Math.max(a, b); const h = Math.max(r - Math.abs(a - b), 0) / r; return Math.max(a, b) + h * h * r / 4; };
-  G.Qrank = Qr; G.hornK = k;
-  G.Q = v => {
-    const av = Math.abs(v); if (!(av > 1e-9)) return yT;
-    const R = Math.abs(yT - Qr(v)), H = k * Math.asinh(av / s0);
-    return yT - (v > 0 ? 1 : -1) * smax(R, H, r0 * smoothstep(0, 0.06, av));
-  };
-  G._horn = true;
+/* ================= funnel axis: a price-like % scale =================
+   Height is the stock's % change on ONE linear scale — the same px per 1% above and below the zero
+   line — so a lane has the shape of its own price chart. (It used to be a rank-quantile map with an
+   asinh horn: height came from how a % ranked among all stocks, which flattened big movers against
+   the top and made a lane look nothing like its chart.)
+   The scale fits the day's real range (99.5th percentile of every lane's points each side, so one
+   outlier cannot squash the rest); anything beyond is pinned to the edge. The zero line stays at the
+   breadth split (yT), so more advancers still means more room above it.
+   Idempotent: every zone-A entry point calls it, whoever builds G. G.Qrank keeps the old rank map. */
+function warpQ(G, model) {
+  if (!G || G._pctScale) return G;
+  const m = model || (typeof M !== 'undefined' ? M : null);
+  const yT = G.yT, T0 = G.T0, T1 = G.T1;
+  const pos = [], neg = [];
+  let endHi = 0, endLo = 0;   // every stock's current % must be on the scale (the top movers matter most)
+  ((m && m.lanes) || []).forEach(s => {
+    const p = s.pctPlume || s.pct; if (!p) return;
+    for (let t = 0; t < p.length; t += 3) { const v = p[t]; if (v > 0) pos.push(v); else if (v < 0) neg.push(-v); }
+    if (typeof s.c === 'number') { endHi = Math.max(endHi, s.c); endLo = Math.max(endLo, -s.c); }
+  });
+  const q = (a, f) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * f))]; };
+  // range: the 99.5th percentile of all points, but never less than the biggest current move (+5% headroom),
+  // so only a brief intraday extreme can touch the edge
+  const rp = Math.max(0.25, q(pos, 0.995), endHi * 1.05), rn = Math.max(0.25, q(neg, 0.995), endLo * 1.05);
+  const k = Math.max(1e-6, Math.min((yT - T0 - 2) / rp, (T1 - yT - 2) / rn));   // px per 1%, both sides
+  G.Qrank = G.Q;
+  G.pxPerPct = k;
+  G.pctRange = [-(T1 - yT) / k, (yT - T0) / k];   // the % values at the bottom and top edges
+  G.hornR = 0.2 * k;                              // ±0.2% band around zero: "still with the crowd"
+  G.Q = v => clamp(yT - v * k, T0, T1);
+  G._pctScale = true;
   return G;
+}
+/* tick values for the % axis: a round step giving about 4–7 ticks per side */
+function obPctTicks(lo, hi) {
+  const span = Math.max(Math.abs(lo), Math.abs(hi));
+  const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].find(s => span / s <= 6) || 10;
+  const out = [];
+  for (let v = 0; v <= hi + 1e-9; v += step) out.push(+v.toFixed(2));
+  for (let v = -step; v >= lo - 1e-9; v -= step) out.push(+v.toFixed(2));
+  return out.sort((a, b) => b - a);
 }
 
 /* ================= market pulse: the crest is one picture of the whole market =================
@@ -413,7 +437,7 @@ function drawAxis(M, G, wrap) {
   ctx.fillStyle = '#fff'; ctx.fillRect(x - 2, G.yT - 1.5, w + 4, 3);
   if (S.noText) return cv;
   // labels — honest: each sits at Q(value) (the horn included), collision-dodged, leader back to its true y
-  const vals = [5, 3, 2, 1, 0.5, 0.2, 0, -0.2, -0.5, -0.75, -1, -1.25, -1.5, -2, -3];
+  const vals = G.pctRange ? obPctTicks(G.pctRange[0], G.pctRange[1]) : [5, 3, 2, 1, 0.5, 0.2, 0, -0.2, -0.5, -0.75, -1, -1.25, -1.5, -2, -3];
   const items = vals.map(v => ({ v, y: G.Q(v), t: v === 0 ? '0' : (v > 0 ? '+' : MINUS) + String(Math.abs(v)) }));
   let fs = 9 * S.tx; ctx.font = `500 ${fs}px ${FONT_NUM}`;
   while (fs > 8 && ctx.measureText(MINUS + '1.25').width > 27) { fs -= 0.25; ctx.font = `500 ${fs}px ${FONT_NUM}`; }
@@ -422,7 +446,7 @@ function drawAxis(M, G, wrap) {
   items.forEach(i => { i.y = clamp(i.y, G.T0 - 4, G.T1 + 4); });
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   items.forEach(i => {
-    const minor = Math.abs(i.v) === 0.2;
+    const minor = !Number.isInteger(i.v * 2) && i.v !== 0;   // fine steps (0.1, 0.2, 0.25…) drawn quieter
     ctx.fillStyle = i.v === 0 ? '#C9D4E5' : minor ? 'rgba(94,108,130,.8)' : COL.ink3; ctx.fillText(i.t, 58, i.y);
     ctx.strokeStyle = 'rgba(94,108,130,.6)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(60, i.y); ctx.lineTo(62, i.y); ctx.lineTo(66, G.Q(i.v)); ctx.stroke();
   });
@@ -441,7 +465,7 @@ function drawPlume(M, G, wrap) {
   // accumulate
   const I = []; for (let c = 0; c < NC; c++) I.push(new Float32Array(NR));
   const crowd = new Float32Array(NC);               // how many names still sit inside the horn
-  const hornR = G.hornK * Math.asinh(0.45 / 0.15);  // horn half-height in px
+  const hornR = G.hornR ?? G.hornK * Math.asinh(0.45 / 0.15);  // the "with the crowd" band around zero, in px
   const prevRow = new Float32Array(M.lanes.length).fill(-1);
   M.lanes.forEach((s, si) => {
     for (let c = 0; c < NC; c++) {

@@ -310,7 +310,7 @@ function phBuildFlow(B, phase) {
     // replay the build show (the desktop's R / double-click): every section plays its intro again
     const rp = el('button', 'phreplay', hd, '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8.4a5.2 5.2 0 1 1-1.6-4.1"/><path d="M11.9 1.6v3h-3"/></svg>');
     rp.type = 'button'; rp.dataset.act = 'replay'; rp.setAttribute('aria-label', 'Replay the build'); rp.title = 'Replay';
-    const Gp = warpQ(layout(geo.HdP, m)), padT = 20, yO = Gp.T0 - 12;
+    const Gp = warpQ(layout(geo.HdP, m), m), padT = 20, yO = Gp.T0 - 12;
     const box = el('div', 'phflow', rec.el); box.dataset.anchor = 'flow';
     const wrap = el('div', 'phfw', box);
     B.fl = { rec, hd, Gp, padT, yO, box, wrap };

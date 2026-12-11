@@ -165,7 +165,9 @@ Each tile in the funnel (top 20 contenders per side) is a **volume-at-price ladd
 
 ### Funnel lanes and the hover card
 
-- **Every lane is the stock's real session path** — today's 3-minute candles built from live Upstox ticks, backfilled from Upstox's intraday candles once a day (`src/engine/live-path.js`). A lane is modelled only when a stock has no candles yet, and the hover card then says `Path: modelled`.
+- **Every lane is the stock's real session path.** One 1-minute tape per stock is built from live Upstox ticks and backfilled from Upstox's 1-minute intraday candles once a day (`src/engine/live-path.js`, saved in `data/live-candles/` so restarts do not re-fetch). Lanes and order blocks use 3-minute candles from it, charts and tiles 5-minute candles — so a lane and its chart are the same data. A lane is modelled only when a stock has no candles from 09:15 yet, and the hover card then says `Path: modelled`.
+- **Time (horizontal):** 09:15 → now across the full width while the market is open (the session stretches to fit as the day goes on); the whole session after the close.
+- **Height (vertical): a price-like % scale** — one linear scale, the same px per 1% above and below the zero line, sized so every stock's current % fits. A lane has the shape of its own chart. The zero line sits at the breadth split (more advancers → more room above). After NOW, a short curve hands each lane to its rank row in the ladder.
 - The same live candles feed order-block detection, ATR and outcome tracking.
 - **Hover card honesty:** OI change, rupee flow and flow signals come from the Tredye feed; when that feed is not from today they are greyed with its last-update date. Order-block levels and the full-day chart appear only for the top 20 per side, whose candles are real.
 
