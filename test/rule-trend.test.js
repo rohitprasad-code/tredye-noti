@@ -79,12 +79,16 @@ test('the after-close refresh only runs once a session has closed and its data i
     getObRuleTrend: () => (trendTo ? { to: trendTo } : null),
     ruleTrendRunAt: 0,
     ruleTrendRunning: false,
+    recoverOnce: () => assert.fail('recovery needs current history'),
     ...extra,
   });
   // Monday 14 Dec 2026
   assert.strictEqual(run.call(svc('2026-12-11'), ist('2026-12-14', 13, 0)), false, 'market open');
   assert.strictEqual(run.call(svc('2026-12-11'), ist('2026-12-14', 15, 40)), false, 'before Upstox has the day');
-  assert.strictEqual(run.call(svc('2026-12-14'), ist('2026-12-14', 18, 0)), false, 'already current');
+  const recovered = [];
+  const current = svc('2026-12-14', { recoverOnce: to => recovered.push(to) });
+  assert.strictEqual(run.call(current, ist('2026-12-14', 18, 0)), false, 'already current');
+  assert.deepStrictEqual(recovered, ['2026-12-14'], 'lost alert results are still recovered, e.g. after a restart');
   assert.strictEqual(run.call(svc('2026-12-11', { ruleTrendRunning: true }), ist('2026-12-14', 18, 0)), false, 'already running');
   assert.strictEqual(run.call(svc('2026-12-11', { ruleTrendRunAt: ist('2026-12-14', 17, 0) }), ist('2026-12-14', 18, 0)), false, 'tried within 2 h');
   assert.strictEqual(run.call(svc('2026-12-11', { upstox: { isConnected: () => false } }), ist('2026-12-14', 18, 0)), false, 'no Upstox');

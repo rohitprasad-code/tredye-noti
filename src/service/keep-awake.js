@@ -3,7 +3,7 @@
 /**
  * Keeps a Mac awake while the market is open. An idle Mac sleeps after a minute or so on battery,
  * and a sleeping Mac polls nothing: on 23 and 24 Dec 2026 a whole session left under 30 of its 375
- * flow snapshots. From 09:00 to 15:35 IST on trading days this holds macOS's own `caffeinate -i`
+ * flow snapshots. From 09:00 to 16:05 IST on trading days this holds macOS's own `caffeinate -i`
  * (no idle sleep; the display may still turn off). It does not stop sleep from a closed lid or an
  * empty battery, and it cannot wake a Mac that is already asleep. KEEP_AWAKE=false turns it off.
  */
@@ -12,7 +12,7 @@ const { spawn } = require('node:child_process');
 const { getISTParts, isTradingISTDay } = require('../market/hours');
 
 const FROM_MIN = 9 * 60;
-const TO_MIN = 15 * 60 + 35; // past the close, for the last poll
+const TO_MIN = 16 * 60 + 5; // past the close: the rule-trend refresh starts at 15:50 and needs the network
 const CHECK_MS = 20000; // well inside macOS's shortest idle-sleep setting (1 minute)
 
 function inKeepAwakeWindow(nowMs = Date.now()) {

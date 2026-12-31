@@ -129,6 +129,7 @@ function advanceOutcome(row, ctx = {}) {
 
   const dayCandles = (Array.isArray(ctx.candles) ? ctx.candles : [])
     .filter(c => Array.isArray(c) && isNum(Number(c[0])) && istDateKey(Number(c[0]) * 1000) === out.session_date)
+    .filter(c => Number(c[0]) * 1000 < closeMs) // Upstox also returns the post-close session (15:40 on)
     .sort((a, b) => a[0] - b[0]);
   const postCandles = dayCandles.filter(c => Number(c[0]) * 1000 >= t0);
 

@@ -439,6 +439,9 @@ test('ZerodhaMcpClient parses Kite CSV instruments, computes activeFutures, and 
     assert.equal(daily[1].oi, 4200000);
 
     // Live polling stream feeds ticks + futures OI + liveFuturesOi()
+    // (the sample contracts expire in Dec 2026 and Jan 2027, so the stream sees them as of 13 Dec)
+    const activeFutures = client.activeFutures.bind(client);
+    client.activeFutures = sym => activeFutures(sym, Date.parse('2026-12-13T00:00:00Z'));
     const received = [];
     const started = await client.startWebSocket(['RELIANCE'], (ticks, _ms, extra) => {
       received.push({ ticks, extra });

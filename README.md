@@ -67,7 +67,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, .env writes, Zerodha MCP, Zerodha rate gate, backtest cache, stock-list fallback, settings, live-feed connection, extra stocks, keep-awake — 132 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, .env writes, Zerodha MCP, Zerodha rate gate, backtest cache, stock-list fallback, settings, live-feed connection, extra stocks, keep-awake, after-close results, server security — 138 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on Upstox 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:trend` | Rebuild the week-by-week rule charts on `/edge` (`data/ob-rule-trend.json`); the server also does this after each close |
 | `npm run preview` | Re-capture the README preview from the running dashboard (`docs/demo.gif`, `preview-dark.jpg`, `preview-light.jpg`, `preview-edge.jpg`). Needs the service up, `ffmpeg`, and a Chromium (`CHROME_PATH`, Playwright's cached Chromium, or Google Chrome); about 2 minutes. `--url`, `--out`, `--keep` (keep the raw PNG slides) |
@@ -129,7 +129,7 @@ npm start
 
 Run the terminal continuously: it starts at login and launchd restarts it within seconds if it crashes or is killed (at most once every 15 s, so a crash loop cannot spin). On a restart (`SIGTERM`) or Ctrl-C it closes its broker feeds properly before exiting, so the broker frees the connection at once rather than holding it as a dropped one.
 
-**Keeping the Mac awake:** a sleeping Mac records nothing, so from 09:00 to 15:35 IST on trading days the app holds macOS's `caffeinate -i` (`src/service/keep-awake.js`). The display can still turn off, and normal sleep returns after the close. It cannot prevent sleep from a closed lid or an empty battery, or wake a Mac that is already asleep, so leave the lid open and the charger in. `KEEP_AWAKE=false` in `.env` turns it off.
+**Keeping the Mac awake:** a sleeping Mac records nothing, so from 09:00 to 16:05 IST on trading days (the after-close refresh runs at 15:50) the app holds macOS's `caffeinate -i` (`src/service/keep-awake.js`). The display can still turn off, and normal sleep returns after the close. It cannot prevent sleep from a closed lid or an empty battery, or wake a Mac that is already asleep, so leave the lid open and the charger in. `KEEP_AWAKE=false` in `.env` turns it off.
 
 1. Copy `scripts/com.tredye.alerts.plist.example` to `~/Library/LaunchAgents/com.tredye.alerts.plist`.
 2. Replace `/path/to/tredye-noti` with your checkout's path (and the node path if `command -v node` differs).
@@ -148,6 +148,10 @@ Run the terminal continuously: it starts at login and launchd restarts it within
 Today's live candles are saved in `data/live-candles/`, so a restart picks up where it left off without re-fetching the day from Upstox.
 
 ---
+
+**After the close:** alert results are settled within a minute or two of 15:30. At 15:50 the rule charts refresh, and alerts whose result was lost because the Mac slept through the close get it from the same 3-minute history.
+
+**Security:** the server listens on `127.0.0.1` only and has no login, so any program on this computer can use it. Browsers cannot reach it from other sites: requests with another host name (DNS rebinding) and writes sent by another site are refused, pages cannot be framed, and the Upstox login must return the random `state` it was started with. A Zerodha MCP address must be `https:` unless it is on this computer. Tokens live in `.env` and `data/upstox-token.json`, readable only by you and never committed.
 
 ## Ranking Modes, Flow Scoring & Order Blocks
 

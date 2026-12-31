@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -46,6 +47,7 @@ function computeOrderBookStats(tbq, tsq) {
 
 class UpstoxClient {
   constructor(options = {}) {
+    this.renewOAuthState();
     this.apiKey = (options.apiKey !== undefined ? options.apiKey : process.env.UPSTOX_API_KEY || '').trim();
     this.apiSecret = (
       options.apiSecret !== undefined ? options.apiSecret : process.env.UPSTOX_API_SECRET || ''
@@ -307,7 +309,12 @@ class UpstoxClient {
     };
   }
 
-  getAuthUrl(state = 'tredye_upstox') {
+  /** A random value Upstox echoes back to the login callback, proving this app started the login. */
+  renewOAuthState() {
+    this.oauthState = crypto.randomBytes(16).toString('hex');
+  }
+
+  getAuthUrl(state = this.oauthState) {
     if (!this.apiKey || !this.redirectUri) {
       throw new Error('Upstox API Key and Redirect URI must be configured first');
     }

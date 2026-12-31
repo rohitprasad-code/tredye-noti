@@ -266,6 +266,18 @@ class FlowStore {
       .map(r => ({ ...r }));
   }
 
+  /** Live alerts since `sinceMs` whose session ended without a closing price (the Mac slept through it). */
+  listIncompleteOutcomes(sinceMs = 0) {
+    return this.db
+      .prepare(`
+        SELECT * FROM alert_outcomes
+        WHERE status = 'INCOMPLETE' AND created_at >= ? AND (source_mode IS NULL OR source_mode NOT LIKE 'DEMO%')
+        ORDER BY symbol, created_at
+      `)
+      .all(sinceMs)
+      .map(r => ({ ...r }));
+  }
+
   /** Alerts joined with their outcomes since `sinceMs` (for the edge report). */
   listOutcomeRows(sinceMs = 0, { includeDemo = false } = {}) {
     const demoFilter = includeDemo ? '' : `AND (o.source_mode IS NULL OR o.source_mode NOT LIKE 'DEMO%')`;

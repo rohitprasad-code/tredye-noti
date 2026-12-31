@@ -26,11 +26,12 @@ function make(options = {}) {
   return { ka, calls, clock };
 }
 
-test('the keep-awake window is 09:00 to 15:35 IST on trading days only', () => {
+test('the keep-awake window is 09:00 to 16:05 IST on trading days only', () => {
   assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T08:59:59')), false);
   assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T09:00:00')), true);
-  assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T15:34:59')), true);
-  assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T15:35:00')), false);
+  assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T15:50:00')), true, 'rule-trend refresh');
+  assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T16:04:59')), true);
+  assert.strictEqual(inKeepAwakeWindow(at('2026-12-29T16:05:00')), false);
   assert.strictEqual(inKeepAwakeWindow(at('2026-12-27T11:00:00')), false, 'Sunday');
   assert.strictEqual(inKeepAwakeWindow(at('2026-12-25T11:00:00')), false, 'Christmas');
 });
@@ -52,7 +53,7 @@ test('it holds one caffeinate tied to this process, replaces a dead one, and let
   ka.check();
   assert.strictEqual(calls.length, 3);
 
-  clock.ms = at('2026-12-29T15:35:00');
+  clock.ms = at('2026-12-29T16:05:00');
   ka.check();
   assert.strictEqual(calls[2].child.killed, true);
   assert.strictEqual(ka.child, null);

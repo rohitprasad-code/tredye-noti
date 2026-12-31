@@ -36,6 +36,9 @@ const { KeepAwake } = require('./keep-awake');
 // 1-minute history request per tape refresh, paced through the broker (Zerodha's MCP is the tight
 // one), so the list is capped.
 const MAX_EXTRA_SYMBOLS = 30;
+
+/** Broker text the pages put into HTML: without these characters it can only ever be text. */
+const plainText = v => String(v).replace(/[<>"]/g, '');
 const NSE_SYMBOL_RE = /^[A-Z0-9][A-Z0-9&_.-]{0,19}$/;
 const EXTRA_NOTE_RE = /\s*Plus \d+ cash-market stocks? without futures \(Settings → Extra stocks\): no OI, build-up inferred\.$/;
 
@@ -151,6 +154,7 @@ class TredyeFlowService {
     // week-by-week edge of each order-block rule (scripts/backtest-ob.js --trend), for /edge
     this.ruleTrendFile = path.join(path.dirname(this.livePathsDir), 'ob-rule-trend.json');
     this.ruleTrendRunAt = 0;
+    this.candleCacheDir = path.join(path.dirname(this.livePathsDir), 'backtest-cache', '3m');
     this.ruleTrendRunning = false;
     this.futOi = { day: null, byKey: {}, at: {} };
     this.seedingFutOi = false;
@@ -460,7 +464,7 @@ class TredyeFlowService {
     const all = this.state.allRanked || [];
     const secStatsMap = new Map();
     for (const c of all) {
-      const sec = String(c.sector || 'OTHER').toUpperCase();
+      const sec = plainText(c.sector || 'OTHER').toUpperCase();
       if (!secStatsMap.has(sec)) {
         secStatsMap.set(sec, { sec, sumChg: 0, adv: 0, n: 0 });
       }
@@ -483,7 +487,7 @@ class TredyeFlowService {
     const normSector = String(sector || 'ALL').trim().toUpperCase();
     const sectorFiltered =
       normSector && normSector !== 'ALL'
-        ? all.filter(c => String(c.sector || 'OTHER').toUpperCase() === normSector)
+        ? all.filter(c => plainText(c.sector || 'OTHER').toUpperCase() === normSector)
         : all;
 
     const rawBulls = [];
@@ -557,11 +561,11 @@ class TredyeFlowService {
       const dirFlow = getDirectionalFlowMetrics(c, isBull);
       const inst = this.getBrokerClient()?.instrumentBySymbol?.get(c.symbol);
       const item = {
-        s: c.symbol,
-        n: c.name || c.symbol,
+        s: plainText(c.symbol),
+        n: plainText(c.name || c.symbol),
         et: inst?.exchangeToken || null,
         isin: inst?.isin || null,
-        sec: String(c.sector || 'OTHER').toUpperCase(),
+        sec: plainText(c.sector || 'OTHER').toUpperCase(),
         g: isBull ? 'bull' : 'bear',
         c: Number(chg.toFixed(2)),
         cp,
@@ -1120,6 +1124,7 @@ class TredyeFlowService {
       if (mkt.open || this.shouldPollAlways()) {
         await this.runPollCycle();
       } else {
+        this.settleAfterClose();
         this.state.nextPollAt = Date.now() + intervalMs;
       }
     }, intervalMs);
@@ -1200,6 +1205,62 @@ class TredyeFlowService {
     return changed;
   }
 
+  /**
+   * Polls stop at 15:30, so without this the day's alerts stayed TRACKING until the next session's
+   * first poll. Runs on the poll timer while the market is closed; does nothing once all are settled.
+   */
+  settleAfterClose() {
+    if (this.stopped || this.isPolling) return 0;
+    try {
+      return this.updateAlertOutcomes();
+    } catch (err) {
+      console.warn(`[outcomes] could not settle today's alerts: ${err.message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * Alerts left INCOMPLETE because the Mac slept through the close get their result from the
+   * backtest's 3-minute candles (data/backtest-cache), which the rule-trend refresh has just brought
+   * up to date. No extra requests. Days without candles stay INCOMPLETE.
+   */
+  recoverOutcomes(nowMs = Date.now(), days = 60) {
+    const bySymbol = new Map();
+    for (const row of this.store.listIncompleteOutcomes(nowMs - days * 86400000)) {
+      if (!bySymbol.has(row.symbol)) bySymbol.set(row.symbol, []);
+      bySymbol.get(row.symbol).push(row);
+    }
+    let recovered = 0;
+    for (const [symbol, rows] of bySymbol) {
+      let candles;
+      try {
+        const file = path.join(this.candleCacheDir, `${path.basename(symbol)}.json`);
+        candles = JSON.parse(fs.readFileSync(file, 'utf8')).candles;
+      } catch {
+        continue; // not in the backtest's list
+      }
+      for (const row of rows) {
+        const next = advanceOutcome({ ...row, status: 'TRACKING' }, { candles, candleMin: 3, nowMs });
+        if (next.status !== 'DONE') continue;
+        this.store.updateOutcome(next);
+        recovered++;
+      }
+    }
+    return recovered;
+  }
+
+  /** recoverOutcomes, once for each session the cached history reaches (`through`, yyyy-mm-dd). */
+  recoverOnce(through) {
+    if (this.stopped || !through || this.recoveredThrough === through) return;
+    this.recoveredThrough = through;
+    try {
+      const n = this.recoverOutcomes();
+      if (n) console.log(`[outcomes] recovered ${n} alert results from history`);
+    } catch (err) {
+      console.warn(`[outcomes] recovery failed: ${err.message}`);
+    }
+  }
+
   getObRuleTrend() {
     try {
       return JSON.parse(fs.readFileSync(this.ruleTrendFile, 'utf8'));
@@ -1220,7 +1281,10 @@ class TredyeFlowService {
     const day = sessionDay(now);
     if (now < sessionCloseMs(day) + 20 * 60000) return false;
     const cur = this.getObRuleTrend();
-    if (cur && cur.to >= day) return false;
+    if (cur && cur.to >= day) {
+      this.recoverOnce(cur.to); // refreshed before a restart, or by hand
+      return false;
+    }
     if (now - this.ruleTrendRunAt < 2 * 3600 * 1000) return false;
     this.ruleTrendRunAt = now;
     this.ruleTrendRunning = true;
@@ -1233,6 +1297,7 @@ class TredyeFlowService {
       else {
         const note = TredyeFlowService.lastLine(stderr);
         console.log(`[rule-trend] refreshed through ${this.getObRuleTrend()?.to || '?'}${note ? ` (${note})` : ''}`);
+        this.recoverOnce(this.getObRuleTrend()?.to);
       }
     });
     return true;
@@ -1528,6 +1593,7 @@ class TredyeFlowService {
 
   async completeUpstoxOAuth(code) {
     const profile = await this.upstox.exchangeCode(code);
+    this.upstox.renewOAuthState(); // one login per state
     this._saveEnv({
       UPSTOX_ACCESS_TOKEN: this.upstox.accessToken,
       UPSTOX_EXTENDED_TOKEN: this.upstox.extendedToken || '',

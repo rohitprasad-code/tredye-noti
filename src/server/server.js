@@ -39,6 +39,49 @@ function isAllowedLocalHost(hostHeader, boundPort) {
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(raw);
 }
 
+/**
+ * True when a browser says another site sent this write. The Host check stops DNS rebinding but not
+ * a page elsewhere posting to localhost:4600, e.g. a bodyless POST to /api/upstox/disconnect, which
+ * browsers send without asking. Tools like curl send neither header and still work.
+ */
+function isCrossSiteWrite(req) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return false;
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return true;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== String(req.headers.host || '').toLowerCase();
+  } catch {
+    return true; // "null" from a sandboxed page
+  }
+}
+
+/** Plain http is fine to this computer only: the MCP connection carries the Kite session. */
+function isSafeMcpUrl(url) {
+  return url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+}
+
+// Everything the pages use is served from here, so nothing needs to load from or talk to another site.
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
 function createDashboardServer(appController) {
   const sseClients = new Set();
 
@@ -65,6 +108,10 @@ function createDashboardServer(appController) {
     if (!isAllowedLocalHost(req.headers.host, boundPort)) {
       return res.status(403).json({ error: 'Forbidden: invalid Host header' });
     }
+    if (isCrossSiteWrite(req)) {
+      return res.status(403).json({ error: 'Forbidden: request from another site' });
+    }
+    res.set(SECURITY_HEADERS);
     return next();
   });
 
@@ -213,6 +260,12 @@ function createDashboardServer(appController) {
       if (!code) {
         return res.status(400).send('Missing Upstox authorization code.');
       }
+      // The state we sent must come back, or someone else's login link could connect their account here
+      if (String(req.query.state || '') !== appController.upstox.oauthState) {
+        return res
+          .status(400)
+          .send('This Upstox login was not started from this dashboard, or it has expired. Open Settings and log in again.');
+      }
       const { profile } = await appController.completeUpstoxOAuth(String(code));
       res.send(
         `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:-apple-system,sans-serif;padding:40px">` +
@@ -267,8 +320,8 @@ function createDashboardServer(appController) {
       }
       try {
         const parsed = new URL(rawUrl);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          return res.status(400).json({ ok: false, error: 'mcpUrl must use http: or https:' });
+        if (!isSafeMcpUrl(parsed)) {
+          return res.status(400).json({ ok: false, error: 'mcpUrl must use https: (http: only for localhost)' });
         }
         cleanMcpUrl = parsed.href;
       } catch {
